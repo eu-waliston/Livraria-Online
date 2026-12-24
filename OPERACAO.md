@@ -60,6 +60,7 @@ Cookies cross-site usam `SameSite=None; Secure`. Não use curingas para origens 
 - Crie o administrador inicial por variáveis de ambiente e remova as credenciais do ambiente após o bootstrap.
 - Exponha o frontend por HTTPS atrás de proxy reverso. Em produção, configure corretamente `X-Forwarded-Proto`.
 - Restrinja `CORS_ORIGIN` e `BASE_URL` à origem real do frontend.
+- Ative `TRUST_PROXY=true` somente quando a API receber tráfego exclusivamente por um proxy controlado; o Compose já configura o proxy interno.
 
 ## Backup e restauração
 
