@@ -8,6 +8,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3001
+      TRUST_PROXY: "true"
       BASE_URL: ${PUBLIC_URL:-http://localhost:3000}
       DB: /app/data/livraria.db
       BACKUP_DIR: /app/backups
