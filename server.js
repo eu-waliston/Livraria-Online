@@ -115,9 +115,19 @@ function rateLimit(key, limit, windowMs = 60e3) {
 
 const app = async (req, res) => {
   const url = new URL(req.url, 'http://x'), route = `${req.method} ${url.pathname}`;
-  const send = (data, code = 200, head = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff', ...head }); res.end(JSON.stringify(data)); };
+  const send = (data, code = 200, head = {}) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cache-Control': 'no-store', ...head }); res.end(JSON.stringify(data)); };
   try {
-    if (route === 'GET /') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY' }); return res.end(fs.readFileSync(path.join(__dirname, 'index.html'))); }
+    if (route === 'GET /') {
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'X-Frame-Options': 'DENY',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+        'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+      });
+      return res.end(fs.readFileSync(path.join(__dirname, 'index.html')));
+    }
     const start = Date.now();
     res.on('finish', () => console.log(JSON.stringify({ at: new Date().toISOString(), route, status: res.statusCode, ms: Date.now() - start })));
     const ip = req.socket.remoteAddress || 'unknown';
