@@ -52,6 +52,9 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [genre, setGenre] = useState('Todos');
   const [sort, setSort] = useState('featured');
+  const [publisher, setPublisher] = useState('Todas');
+  const [maxPrice, setMaxPrice] = useState('');
+  const [availableOnly, setAvailableOnly] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login'|'register'|'recover'>('login');
@@ -78,16 +81,21 @@ export default function App() {
   useEffect(() => { localStorage.setItem(cartStorage, JSON.stringify(cart)); }, [cart]);
 
   const genres = useMemo(() => ['Todos', ...Array.from(new Set(books.map(book => book.genre).filter(Boolean))).sort()], [books]);
+  const publishers = useMemo(() => ['Todas', ...Array.from(new Set(books.map(book => book.publisher).filter(Boolean))).sort()], [books]);
   const filtered = useMemo(() => {
     const result = books.filter(book => {
       const matchesText = `${book.title} ${book.author} ${book.genre} ${book.publisher || ''}`.toLowerCase().includes(query.toLowerCase());
-      return matchesText && (genre === 'Todos' || book.genre === genre);
+      const matchesGenre = genre === 'Todos' || book.genre === genre;
+      const matchesPublisher = publisher === 'Todas' || book.publisher === publisher;
+      const matchesPrice = !maxPrice || book.price <= Number(maxPrice) * 100;
+      const matchesAvailability = !availableOnly || !!book.digital || book.stock > 0;
+      return matchesText && matchesGenre && matchesPublisher && matchesPrice && matchesAvailability;
     });
     if (sort === 'price-low') result.sort((a,b) => a.price-b.price);
     if (sort === 'price-high') result.sort((a,b) => b.price-a.price);
     if (sort === 'title') result.sort((a,b) => a.title.localeCompare(b.title, 'pt-BR'));
     return result;
-  }, [books, query, genre, sort]);
+  }, [books, query, genre, publisher, maxPrice, availableOnly, sort]);
   const cartItems = books.filter(book => cart[book.id]);
   const cartCount = Object.values(cart).reduce((sum, quantity) => sum + quantity, 0);
   const subtotal = cartItems.reduce((sum, book) => sum + book.price * cart[book.id], 0);
@@ -219,13 +227,13 @@ export default function App() {
           <div className="section-heading"><div><span className="eyebrow">O QUE VAI PARA SUA ESTANTE</span><h2>Livros para <em>descobrir.</em></h2></div><span className="book-count">{filtered.length} títulos selecionados</span></div>
           <div className="catalog-toolbar">
             <label className="search-box"><span>⌕</span><input id="book-search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Busque por título, autor ou assunto..." /></label>
-            <label className="sort-select"><span>Ordenar:</span><select value={sort} onChange={event => setSort(event.target.value)}><option value="featured">Destaques</option><option value="title">Nome A–Z</option><option value="price-low">Menor preço</option><option value="price-high">Maior preço</option></select></label>
+            <div className="filter-controls"><label className="sort-select"><span>Ordenar:</span><select value={sort} onChange={event => setSort(event.target.value)}><option value="featured">Destaques</option><option value="title">Nome A–Z</option><option value="price-low">Menor preço</option><option value="price-high">Maior preço</option></select></label><label className="sort-select"><span>Editora:</span><select value={publisher} onChange={event => setPublisher(event.target.value)}>{publishers.map(item=><option key={item}>{item}</option>)}</select></label><label className="max-price"><span>Até R$</span><input type="number" min="0" step="0.01" value={maxPrice} onChange={event=>setMaxPrice(event.target.value)} placeholder="—"/></label><label className="availability-toggle"><input type="checkbox" checked={availableOnly} onChange={event=>setAvailableOnly(event.target.checked)}/> Disponíveis</label></div>
           </div>
           <div className="genre-list">{genres.map(item => <button key={item} className={genre === item ? 'genre-active' : ''} onClick={() => setGenre(item)}>{item}</button>)}</div>
           {filtered.length ? <div className="book-grid">{filtered.map(book => <article className="book-card" key={book.id}>
             <button className="book-visual" onClick={() => openProduct(book)} aria-label={`Ver ${book.title}`}><BookCover book={book}/>{book.digital ? <span className="format-tag">E-book</span> : book.stock < 3 ? <span className="format-tag">Últimas unidades</span> : null}</button>
             <div className="book-info"><span className="book-genre">{book.genre || 'Literatura'}</span><button className="book-title" onClick={() => openProduct(book)}>{book.title}</button><span className="book-author">{book.author}</span><div className="book-buy"><strong>{money(book.price)}</strong><button onClick={() => addToCart(book)} disabled={!book.digital && !book.stock} aria-label={`Adicionar ${book.title} à sacola`}>＋</button></div></div>
-          </article>)}</div> : <div className="empty-state"><span>⌕</span><h3>Nenhum livro por aqui.</h3><p>Tente outro termo ou escolha uma categoria diferente.</p><button className="button button-outline" onClick={() => {setQuery('');setGenre('Todos');}}>Limpar filtros</button></div>}
+          </article>)}</div> : <div className="empty-state"><span>⌕</span><h3>Nenhum livro por aqui.</h3><p>Tente outro termo ou escolha uma categoria diferente.</p><button className="button button-outline" onClick={() => {setQuery('');setGenre('Todos');setPublisher('Todas');setMaxPrice('');setAvailableOnly(false);}}>Limpar filtros</button></div>}
         </section>
         <section className="editorial-section" id="sobre"><div className="editorial-mark">“</div><div><span className="eyebrow">MAIS DO QUE UMA LIVRARIA</span><h2>Um livro nunca é só um livro. É um <em>começo.</em></h2><p>Acreditamos no poder das palavras, nas ideias que atravessam gerações e nas pequenas descobertas que fazem a vida ficar maior.</p></div><span className="editorial-flower">✳</span></section>
       </>}
