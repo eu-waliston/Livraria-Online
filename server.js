@@ -113,6 +113,8 @@ function rateLimit(key, limit, windowMs = 60e3) {
   if (bucket.count > limit) fail('Muitas requisições. Aguarde antes de tentar novamente.', 429);
 }
 
+setInterval(() => { const now = Date.now(); for (const [key, bucket] of hits) if (bucket.until <= now) hits.delete(key); }, 60e3).unref();
+
 const app = async (req, res) => {
   const url = new URL(req.url, 'http://x'), route = `${req.method} ${url.pathname}`;
   const send = (data, code = 200, head = {}) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cache-Control': 'no-store', ...head }); res.end(JSON.stringify(data)); };
@@ -216,5 +218,7 @@ const app = async (req, res) => {
     send({ error: typeof e.code === 'number' ? e.message : 'Erro interno' }, typeof e.code === 'number' ? e.code : 500);
   }
 };
+run('DELETE FROM sessions WHERE expires<=?', Date.now());
+setInterval(() => run('DELETE FROM sessions WHERE expires<=?', Date.now()), 60e3).unref();
 const { TLS_KEY, TLS_CERT } = process.env;
 (TLS_KEY ? require('node:https').createServer({ key: fs.readFileSync(TLS_KEY), cert: fs.readFileSync(TLS_CERT) }, app) : http.createServer(app)).listen(process.env.PORT || 3000, () => console.log('http://localhost:' + (process.env.PORT || 3000)));
