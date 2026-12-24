@@ -1,0 +1,15 @@
+{
+  "name": "livraria-api",
+  "version": "2.0.0",
+  "private": true,
+  "description": "API Node.js da Livraria Online",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test ../test.js",
+    "test:restore": "node ../restore-test.js"
+  }
+}
