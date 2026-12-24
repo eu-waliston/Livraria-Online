@@ -2,7 +2,7 @@
 const test = require('node:test'), assert = require('node:assert'), { spawn } = require('node:child_process');
 const c = require('node:crypto'), os = require('node:os'), path = require('node:path');
 test('pagamento repetido e atrasado', async t => {
-  const srv = spawn(process.execPath, ['server.js'], { cwd: __dirname, env: { ...process.env, PORT: '3999', SECRET: 's', DB: path.join(os.tmpdir(), c.randomUUID() + '.db') } });
+  const srv = spawn(process.execPath, ['backend/server.js'], { cwd: __dirname, env: { ...process.env, PORT: '3999', BASE_URL: '', SECRET: 's', DB: path.join(os.tmpdir(), c.randomUUID() + '.db') } });
   t.after(() => srv.kill());
   await new Promise(r => srv.stdout.once('data', r));
   let cookie = '';
