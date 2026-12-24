@@ -49,8 +49,9 @@ Uma livraria independente com curadoria de livros, experiência de compra simple
 Na raiz do repositório:
 
 ```bash
-cp .env.example .env
-# Configure SECRET e as credenciais do administrador
+[ -f .env ] || cp .env.example .env
+# Preserve seu SECRET e suas credenciais existentes.
+# Ajuste PORT=3001 e BASE_URL=http://localhost:5173 para o modo Vite local.
 npm install
 npm run dev:api
 ```
@@ -82,8 +83,8 @@ npm run test:restore
 ## Docker Compose
 
 ```bash
-cp .env.example .env
-# Edite SECRET, PUBLIC_URL, ADMIN_EMAIL e ADMIN_PASSWORD
+[ -f .env ] || cp .env.example .env
+# Preserve SECRET e credenciais existentes; ajuste PUBLIC_URL para a origem pública.
 docker compose up -d --build
 docker compose ps
 docker compose logs -f api web
