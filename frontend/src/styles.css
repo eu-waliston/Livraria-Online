@@ -197,3 +197,11 @@ a { color: inherit; }
 .measure-grid { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
 .measure-grid label { display:flex; flex-direction:column; gap:5px; color:#7c867c; font-size:9px; }
 .tag-cloud { color:#8b9188; font-size:9px; line-height:1.8; }
+
+.filter-controls { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:13px; }
+.max-price { display:flex; align-items:center; gap:6px; color:#8c9389; font-size:10px; }
+.max-price input { width:68px; padding:7px 5px; border:0; border-bottom:1px solid #c9cec3; background:transparent; color:var(--green); font-size:10px; }
+.availability-toggle { display:flex; align-items:center; gap:6px; color:#8c9389; font-size:10px; white-space:nowrap; }
+.availability-toggle input { accent-color:var(--green); }
+@media (max-width:760px) { .filter-controls { width:100%; justify-content:space-between; gap:9px; } }
+@media (max-width:440px) { .filter-controls { justify-content:flex-start; } }
