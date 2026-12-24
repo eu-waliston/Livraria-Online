@@ -1,8 +1,28 @@
 const c = require('node:crypto'), fs = require('node:fs'), path = require('node:path');
 const tokenHash = token => c.createHash('sha256').update(token).digest('hex');
 module.exports = ({ db, all, get, run, log, fail, hashPw }) => {
-  for (const col of ['users ADD name TEXT', 'users ADD phone TEXT', 'books ADD weight INTEGER DEFAULT 300', 'books ADD length INTEGER DEFAULT 21', 'books ADD width INTEGER DEFAULT 14', 'books ADD height INTEGER DEFAULT 3', 'orders ADD delivered INTEGER'])
-    try { db.exec('ALTER TABLE ' + col.replace(' ADD ', ' ADD COLUMN ')); } catch {}
+  const ensureColumn = (table, definition) => {
+    const name = definition.trim().split(/\\s+/)[0];
+    const columns = db.prepare('PRAGMA table_info(' + table + ')').all();
+    if (!columns.some(column => column.name === name)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + definition);
+  };
+  if (!get('SELECT 1 FROM schema_migrations WHERE version=2')) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      ensureColumn('users', 'name TEXT');
+      ensureColumn('users', 'phone TEXT');
+      ensureColumn('books', 'weight INTEGER DEFAULT 300');
+      ensureColumn('books', 'length INTEGER DEFAULT 21');
+      ensureColumn('books', 'width INTEGER DEFAULT 14');
+      ensureColumn('books', 'height INTEGER DEFAULT 3');
+      ensureColumn('orders', 'delivered INTEGER');
+      run('INSERT INTO schema_migrations(version,applied_at) VALUES(2,?)', Date.now());
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY,dest TEXT,body TEXT);
   CREATE TABLE IF NOT EXISTS resets(token TEXT PRIMARY KEY,user_id INTEGER,expires INTEGER);
   CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY,user_id INTEGER,text TEXT,reply TEXT);
