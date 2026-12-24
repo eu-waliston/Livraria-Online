@@ -2,7 +2,7 @@
 const test = require('node:test'), assert = require('node:assert'), { spawn } = require('node:child_process');
 const c = require('node:crypto'), os = require('node:os'), path = require('node:path');
 test('pagamento repetido e atrasado', async t => {
-  const srv = spawn(process.execPath, ['backend/server.js'], { cwd: __dirname, env: { ...process.env, PORT: '3999', BASE_URL: '', SECRET: 's', DB: path.join(os.tmpdir(), c.randomUUID() + '.db') } });
+  const srv = spawn(process.execPath, ['backend/server.js'], { cwd: __dirname, env: { ...process.env, PORT: '3999', BASE_URL: '', CORS_ORIGIN: 'http://localhost:5173', SECRET: 's', DB: path.join(os.tmpdir(), c.randomUUID() + '.db') } });
   t.after(() => srv.kill());
   await new Promise(r => srv.stdout.once('data', r));
   let cookie = '';
@@ -15,6 +15,9 @@ test('pagamento repetido e atrasado', async t => {
   assert.equal(invalidJson.status, 400, 'JSON malformado deve retornar 400');
   const badOrigin = await fetch('http://localhost:3999/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://attacker.example' }, body: '{}' });
   assert.equal(badOrigin.status, 403, 'origem externa deve ser rejeitada');
+  const preflight = await fetch('http://localhost:3999/api/login', { method: 'OPTIONS', headers: { Origin: 'http://localhost:5173', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type' } });
+  assert.equal(preflight.status, 204, 'preflight CORS deve ser aceito para a origem configurada');
+  assert.equal(preflight.headers.get('access-control-allow-origin'), 'http://localhost:5173');
   const badWebhook = await fetch('http://localhost:3999/webhook', { method: 'POST', headers: { 'x-signature': 'invalid' }, body: '{}' });
   assert.equal(badWebhook.status, 401, 'webhook sem assinatura válida deve ser rejeitado');
   await post('/api/register', { email: 't@exemplo.com', password: 'senha-teste' });
