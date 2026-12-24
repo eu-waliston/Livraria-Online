@@ -176,7 +176,8 @@ const app = async (req, res) => {
     if (route === 'GET /') return send({ name: 'Livraria Online API', status: 'ok', docs: '/health' });
     const start = Date.now();
     res.on('finish', () => console.log(JSON.stringify({ at: new Date().toISOString(), route, status: res.statusCode, ms: Date.now() - start })));
-    const ip = req.socket.remoteAddress || 'unknown';
+    const forwardedIp = process.env.TRUST_PROXY === 'true' ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+    const ip = forwardedIp || req.socket.remoteAddress || 'unknown';
     if (url.pathname === '/webhook') rateLimit('webhook:' + ip, 120); else rateLimit('global:' + ip, 240);
     if ((req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') && req.headers.origin) {
       const expected = allowedOrigins.length ? allowedOrigins : ['http' + (PROD ? 's' : '') + '://' + req.headers.host];
