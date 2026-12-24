@@ -10,3 +10,5 @@ backups/
 emails.log
 coverage/
 .DS_Store
+dist/
+frontend/.vite/
