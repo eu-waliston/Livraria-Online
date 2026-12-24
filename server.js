@@ -39,6 +39,7 @@ migrate(1, () => {
   ensureColumn('books', 'format TEXT');
   ensureColumn('orders', 'tracking TEXT');
 });
+migrate(2, () => { db.exec('DELETE FROM sessions'); });
 db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires); CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders(user_id,created DESC);');
 function createBackup() {
   const dir = path.resolve(process.env.BACKUP_DIR || path.join(__dirname, 'backups'));
