@@ -34,6 +34,17 @@ module.exports = ({ db, all, get, run, log, fail, hashPw }) => {
     INSERT INTO outbox(dest,body) SELECT email,'Pedido '||NEW.id||': '||NEW.status FROM users WHERE id=NEW.user_id;
     UPDATE orders SET delivered=unixepoch()*1000 WHERE id=NEW.id AND NEW.status='entregue';
   END;`);
+  if (!get('SELECT 1 FROM schema_migrations WHERE version=4')) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      run('DELETE FROM resets');
+      run('INSERT INTO schema_migrations(version,applied_at) VALUES(4,?)', Date.now());
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   const mail = (dest, body) => run('INSERT INTO outbox(dest,body) VALUES(?,?)', dest, body);
   // e-mail simulado: troque por SMTP ou API de envio
   setInterval(() => { for (const m of all('SELECT * FROM outbox')) { fs.appendFileSync((process.env.EMAIL_LOG || path.join(path.dirname(process.env.DB || path.join(__dirname, 'loja.db')), 'emails.log')), JSON.stringify({ id: m.id, dest: m.dest, queued: true }) + '\n'); run('DELETE FROM outbox WHERE id=?', m.id); } }, 2000).unref();
