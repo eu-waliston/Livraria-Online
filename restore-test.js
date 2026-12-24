@@ -4,8 +4,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
-const backupDir = path.resolve(process.env.BACKUP_DIR || path.join(__dirname, 'backups'));
-const explicit = process.argv[2] && path.resolve(process.argv[2]);
+const backupDir = path.resolve(__dirname, process.env.BACKUP_DIR || 'backups');
+const explicit = process.argv[2] && path.resolve(__dirname, process.argv[2]);
 const candidates = explicit ? [explicit] : (fs.existsSync(backupDir)
   ? fs.readdirSync(backupDir).filter(name => name.endsWith('.db')).map(name => path.join(backupDir, name)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
   : []);
