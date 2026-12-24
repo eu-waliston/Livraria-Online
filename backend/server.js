@@ -191,8 +191,11 @@ const app = async (req, res) => {
     const user = sid && get('SELECT u.id,email,role FROM sessions s JOIN users u ON u.id=user_id WHERE token=? AND expires>?', tokenHash(sid), Date.now());
     const auth = () => user || fail('Entre na sua conta', 401);
     const admin = () => ['admin', 'operador'].includes(auth().role) || fail('Acesso negado', 403);
-    const crossSite = PROD && !!req.headers.origin && req.headers.origin !== 'https://' + req.headers.host;
-    const cookie = (v, age) => ({ 'Set-Cookie': `sid=${v}; HttpOnly; SameSite=${crossSite ? 'None' : 'Lax'}; Path=/; Max-Age=${age}${PROD || process.env.TLS_KEY || crossSite ? '; Secure' : ''}` });
+    const requestProto = String(req.headers['x-forwarded-proto'] || (PROD ? 'https' : 'http')).split(',')[0].trim();
+    const requestOrigin = requestProto + '://' + req.headers.host;
+    const crossSite = PROD && !!req.headers.origin && req.headers.origin !== requestOrigin;
+    const secureCookie = process.env.COOKIE_SECURE === 'true' || !!process.env.TLS_KEY || crossSite || (PROD && requestProto === 'https');
+    const cookie = (v, age) => ({ 'Set-Cookie': `sid=${v}; HttpOnly; SameSite=${crossSite ? 'None' : 'Lax'}; Path=/; Max-Age=${age}${secureCookie ? '; Secure' : ''}` });
 
     if (route === 'GET /api/books') return send(all('SELECT * FROM books WHERE active=1'));
     if (route === 'GET /api/me') return send(user || null);
