@@ -205,3 +205,90 @@ a { color: inherit; }
 .availability-toggle input { accent-color:var(--green); }
 @media (max-width:760px) { .filter-controls { width:100%; justify-content:space-between; gap:9px; } }
 @media (max-width:440px) { .filter-controls { justify-content:flex-start; } }
+
+
+/* Typography pass: improve readability without changing the editorial identity. */
+body {
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.announcement { font-size: 12px; }
+.main-nav button, .main-nav a { font-size: 14px; }
+.account-trigger { font-size: 13px; }
+.bag-trigger { font-size: 14px; }
+.bag-trigger b { font-size: 11px; }
+.eyebrow { font-size: 11px; }
+.hero-copy > p { font-size: 16px; line-height: 1.75; }
+.button { font-size: 13px; }
+.hero-note, .hero-proof { font-size: 12px; }
+.proof-avatars span { font-size: 13px; }
+.benefit-strip b { font-size: 13px; }
+.benefit-strip small { font-size: 11px; }
+.book-count { font-size: 12px; }
+.search-box input { font-size: 14px; }
+.sort-select, .sort-select select { font-size: 12px; }
+.genre-list button { font-size: 12px; }
+.book-genre { font-size: 10px; }
+.book-title { font-size: 19px; }
+.book-author { font-size: 12px; }
+.book-buy strong { font-size: 14px; }
+.editorial-section p { font-size: 14px; line-height: 1.8; }
+.back-link { font-size: 13px; }
+.detail-author { font-size: 14px; }
+.detail-description { font-size: 16px; line-height: 1.8; }
+.detail-meta span { font-size: 11px; }
+.detail-meta b { font-size: 12px; }
+.detail-price small { font-size: 12px; }
+.secure-note { font-size: 11px; }
+.account-panel > p { font-size: 13px; }
+.profile-form label, .auth-modal label, .drawer-checkout label,
+.admin-panel form > label { font-size: 12px; }
+.profile-form input, .auth-modal input, .drawer-checkout input,
+.admin-panel input, .admin-panel select, .return-form input,
+.ticket-form textarea, .staff-row input, .staff-row select,
+.admin-order-form input, .admin-order-form select { font-size: 13px; }
+.order-top { font-size: 13px; }
+.order-card p, .ticket-card p { font-size: 12px; line-height: 1.7; }
+.status { font-size: 10px; }
+.inline-actions button, .download-link { font-size: 11px; }
+.return-form button, .staff-row button, .admin-order-form button { font-size: 11px; }
+.ticket-card small { font-size: 11px; }
+.muted { font-size: 13px; }
+.stats-grid small { font-size: 11px; }
+.admin-panel h4 { font-size: 17px; }
+.staff-row { font-size: 12px; }
+.footer-main p { font-size: 16px; }
+.footer-main a { font-size: 12px; }
+.footer-bottom { font-size: 11px; }
+.drawer-item-info b { font-size: 16px; }
+.drawer-item-info small { font-size: 11px; }
+.drawer-item-info strong { font-size: 13px; }
+.quantity span { font-size: 12px; }
+.subtotal { font-size: 14px; }
+.drawer-checkout > p { font-size: 11px; }
+.auth-modal > p { font-size: 13px; line-height: 1.75; }
+.auth-links button { font-size: 11px; }
+.toast { font-size: 13px; }
+.measure-grid label { font-size: 11px; }
+.tag-cloud { font-size: 11px; }
+.max-price, .availability-toggle { font-size: 12px; }
+.max-price input { font-size: 12px; }
+
+@media (max-width: 760px) {
+  .main-nav button, .main-nav a { font-size: 15px; }
+  .benefit-strip b { font-size: 12px; }
+  .benefit-strip small { font-size: 10px; }
+  .book-title { font-size: 17px; }
+  .book-author { font-size: 12px; }
+  .editorial-section p { font-size: 14px; }
+  .detail-copy h1 { font-size: 42px; }
+}
+
+@media (max-width: 440px) {
+  .announcement { font-size: 10px; }
+  .book-title { font-size: 16px; }
+  .book-author { font-size: 11px; }
+  .book-buy strong { font-size: 12px; }
+  .footer-bottom { font-size: 10px; }
+}
