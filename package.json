@@ -1,0 +1,12 @@
+{
+  "name": "livraria-online",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plataforma de comércio eletrônico para livraria independente",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "test:restore": "node restore-test.js"
+  }
+}
