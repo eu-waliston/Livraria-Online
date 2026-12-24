@@ -14,11 +14,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
+      - name: Install workspaces
+        run: npm install
       - name: Syntax check
         run: |
-          node --check server.js
-          node --check extras.js
+          node --check backend/server.js
+          node --check backend/extras.js
           node --check test.js
           node --check restore-test.js
-      - name: Tests
-        run: node --test test.js
+      - name: Backend integration tests
+        run: npm test
+      - name: Frontend TypeScript and production build
+        run: npm run build
