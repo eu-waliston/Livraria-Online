@@ -5,7 +5,8 @@ const { DatabaseSync } = require('node:sqlite');
 const PROD = process.env.NODE_ENV === 'production';
 const SECRET = process.env.SECRET || (PROD ? null : 'dev-secret');
 if (!SECRET) throw new Error('Defina SECRET em produção');
-const dbPath = path.resolve(process.env.DB || path.join(__dirname, '../data/livraria.db'));
+const projectRoot = path.resolve(__dirname, '..');
+const dbPath = path.resolve(projectRoot, process.env.DB || 'data/livraria.db');
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 const db = new DatabaseSync(dbPath);
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
@@ -44,7 +45,7 @@ migrate(1, () => {
 migrate(3, () => { db.exec('DELETE FROM sessions'); });
 db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires); CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders(user_id,created DESC);');
 function createBackup() {
-  const dir = path.resolve(process.env.BACKUP_DIR || path.join(__dirname, '../backups'));
+  const dir = path.resolve(projectRoot, process.env.BACKUP_DIR || 'backups');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const target = path.join(dir, 'livraria-' + stamp + '.db');
