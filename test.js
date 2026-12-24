@@ -1,0 +1,21 @@
+// Uso: node --test test.js
+const test = require('node:test'), assert = require('node:assert'), { spawn } = require('node:child_process');
+const c = require('node:crypto'), os = require('node:os'), path = require('node:path');
+test('pagamento repetido e atrasado', async t => {
+  const srv = spawn(process.execPath, ['server.js'], { cwd: __dirname, env: { ...process.env, PORT: '3999', SECRET: 's', DB: path.join(os.tmpdir(), c.randomUUID() + '.db') } });
+  t.after(() => srv.kill());
+  await new Promise(r => srv.stdout.once('data', r));
+  let cookie = '';
+  const post = async (p, body, head = {}) => {
+    const r = await fetch('http://localhost:3999' + p, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie, ...head }, body: JSON.stringify(body) });
+    cookie = r.headers.get('set-cookie')?.split(';')[0] || cookie; return r.json();
+  };
+  const hook = (order) => { const body = { order, status: 'pago' }; return post('/webhook', body, { 'x-signature': c.createHmac('sha256', 's').update(JSON.stringify(body)).digest('hex') }); };
+  await post('/api/register', { email: 't@exemplo.com', password: 'senha-teste' });
+  const order = async () => (await post('/api/checkout', { items: [{ id: 1, qty: 1 }], cep: '97000-000', address: 'Rua Teste, 1', idem: c.randomUUID() })).id;
+  const a = await order();
+  assert.ok((await hook(a)).ok); assert.ok((await hook(a)).repetido);
+  const b = await order();
+  await post('/api/cancel', { order: b });
+  assert.ok((await hook(b)).ok); assert.ok((await hook(b)).repetido);
+});

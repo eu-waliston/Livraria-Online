@@ -1,0 +1,197 @@
+// Node 24+. Sem dependências. Uso: node server.js
+const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), c = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
+
+const PROD = process.env.NODE_ENV === 'production';
+const SECRET = process.env.SECRET || (PROD ? null : 'dev-secret');
+if (!SECRET) throw new Error('Defina SECRET em produção');
+const db = new DatabaseSync(process.env.DB || path.join(__dirname, 'loja.db'));
+db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,hash TEXT,role TEXT DEFAULT 'cliente');
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,expires INTEGER);
+CREATE TABLE IF NOT EXISTS books(id INTEGER PRIMARY KEY,title TEXT,author TEXT,genre TEXT,description TEXT,price INTEGER,stock INTEGER CHECK(stock>=0),digital INTEGER DEFAULT 0,active INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,user_id INTEGER,status TEXT,total INTEGER,shipping INTEGER,address TEXT,idem TEXT,created INTEGER,UNIQUE(user_id,idem));
+CREATE TABLE IF NOT EXISTS items(order_id INTEGER REFERENCES orders(id),book_id INTEGER REFERENCES books(id),qty INTEGER,price INTEGER);
+CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at INTEGER,actor TEXT,action TEXT);`);
+
+for (const col of ['books.isbn TEXT', 'books.publisher TEXT', 'books.edition TEXT', 'books.format TEXT', 'orders.tracking TEXT']) {
+  const [t, ...d] = col.split('.'); try { db.exec(`ALTER TABLE ${t} ADD COLUMN ${d}`); } catch { }
+}
+setInterval(() => { const d = path.join(__dirname, 'backups'); fs.mkdirSync(d, { recursive: true }); db.exec(`VACUUM INTO '${path.join(d, Date.now() + '.db').replace(/'/g, "''")}'`); }, 864e5).unref();
+const all = (s, ...a) => db.prepare(s).all(...a);
+const get = (s, ...a) => db.prepare(s).get(...a);
+const run = (s, ...a) => db.prepare(s).run(...a);
+const log = (actor, action) => run('INSERT INTO audit(at,actor,action) VALUES(?,?,?)', Date.now(), actor, action);
+const fail = (msg, code = 400) => { throw Object.assign(new Error(msg), { code }); };
+const tx = fn => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
+const hmac = s => c.createHmac('sha256', SECRET).update(s).digest('hex');
+const same = (a, b) => a.length === b.length && c.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const hashPw = (p, salt = c.randomBytes(16).toString('hex')) => salt + ':' + c.scryptSync(p, salt, 64).toString('hex');
+
+if (!get('SELECT 1 FROM books')) {
+  const add = (...v) => run('INSERT INTO books(title,author,genre,description,price,stock,digital) VALUES(?,?,?,?,?,?,?)', ...v);
+  add('Dom Casmurro', 'Machado de Assis', 'Romance', 'Bentinho revisita o ciúme que marcou sua vida.', 3990, 12, 0);
+  add('O Cortiço', 'Aluísio Azevedo', 'Romance', 'A vida coletiva num cortiço carioca.', 3490, 1, 0);
+  add('Contos Gauchescos', 'Simões Lopes Neto', 'Contos', 'Blau Nunes narra o pampa.', 4200, 7, 0);
+  add('Iracema (e-book)', 'José de Alencar', 'Romance', 'Edição digital em TXT, amostra de demonstração.', 990, 0, 1);
+}
+run("UPDATE books SET publisher=CASE WHEN id%2=0 THEN 'Editora Pampa' ELSE 'Editora Farol' END, isbn='FICTICIO-'||id, edition='1ª', format=CASE digital WHEN 1 THEN 'TXT' ELSE 'Brochura' END WHERE publisher IS NULL");
+const { ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
+if (ADMIN_EMAIL && ADMIN_PASSWORD && !get('SELECT 1 FROM users WHERE email=?', ADMIN_EMAIL))
+  run("INSERT INTO users(email,hash,role) VALUES(?,?,'admin')", ADMIN_EMAIL, hashPw(ADMIN_PASSWORD));
+
+const NEXT = { aguardando: ['pago', 'cancelado', 'recusado', 'expirado'], pago: ['separacao', 'reembolsado'], separacao: ['enviado', 'reembolsado'], enviado: ['entregue', 'reembolsado'], entregue: ['reembolsado'], reembolso_pendente: ['reembolsado'] };
+function move(id, to, actor) {
+  const o = get('SELECT status FROM orders WHERE id=?', id) || fail('Pedido não encontrado', 404);
+  if (!NEXT[o.status]?.includes(to)) fail(`Não é possível passar de ${o.status} para ${to}`, 409);
+  // devolve estoque só se a mercadoria não saiu; devolução física é ajustada no admin
+  if (['cancelado', 'recusado', 'expirado'].includes(to) || (to === 'reembolsado' && ['pago', 'separacao'].includes(o.status)))
+    for (const i of all('SELECT i.* FROM items i JOIN books b ON b.id=book_id WHERE order_id=? AND digital=0', id))
+      run('UPDATE books SET stock=stock+? WHERE id=?', i.qty, i.book_id);
+  run('UPDATE orders SET status=? WHERE id=?', to, id);
+  log(actor, `pedido ${id}: ${o.status} -> ${to}`);
+}
+setInterval(() => tx(() => all("SELECT id FROM orders WHERE status='aguardando' AND created<?", Date.now() - 30 * 60e3).forEach(o => move(o.id, 'expirado', 'sistema'))), 60e3).unref();
+
+function webhook(raw, sig) {
+  if (!same(hmac(raw), sig || '')) fail('Assinatura inválida', 401);
+  const { order, status } = JSON.parse(raw);
+  if (!['pago', 'recusado'].includes(status)) fail('Status inválido');
+  return tx(() => {
+    const now = get('SELECT status FROM orders WHERE id=?', order)?.status;
+    const paid = ['pago', 'separacao', 'enviado', 'entregue', 'reembolso_pendente', 'reembolsado'];
+    if (now === status || (status === 'pago' && paid.includes(now))) return { repetido: true };
+    if (status === 'recusado' && now !== 'aguardando') return { ignorado: true };
+    // pagamento atrasado: o estoque já foi liberado, então o dinheiro precisa voltar
+    if (status === 'pago' && ['expirado', 'cancelado', 'recusado'].includes(now)) {
+      run("UPDATE orders SET status='reembolso_pendente' WHERE id=?", order);
+      log('gateway', `pedido ${order}: pagamento atrasado, estornar`); return { ok: true };
+    }
+    move(order, status, 'gateway'); return { ok: true };
+  });
+}
+
+function checkout(u, { items, cep, address, idem, coupon }) {
+  if (!Array.isArray(items) || !items.length || typeof idem !== 'string') fail('Carrinho inválido');
+  return tx(() => {
+    const prev = get('SELECT id,total FROM orders WHERE user_id=? AND idem=?', u.id, idem);
+    if (prev) return prev;
+    let sub = 0, physical = false, grams = 0;
+    const lines = items.map(({ id, qty }) => {
+      if (!Number.isInteger(qty) || qty < 1 || qty > 10) fail('Quantidade inválida');
+      const b = get('SELECT * FROM books WHERE id=? AND active=1', id) || fail('Livro indisponível');
+      if (!b.digital) {
+        physical = true; grams += qty * Math.max(b.weight, b.length * b.width * b.height / 6);
+        if (!run('UPDATE books SET stock=stock-? WHERE id=? AND stock>=?', qty, id, qty).changes) fail(`Estoque insuficiente: ${b.title}`, 409);
+      }
+      sub += b.price * qty; return [id, qty, b.price];
+    });
+    const code = String(coupon || '').trim().toUpperCase();
+    if (code && code !== 'LIVRO10') fail('Cupom inválido');
+    const disc = code ? Math.round(sub * 0.1) : 0;
+    let ship = 0;
+    if (physical) {
+      if (!/^\d{5}-?\d{3}$/.test(cep || '') || !address?.trim()) fail('Informe CEP e endereço válidos');
+      ship = (cep[0] === '9' ? 1200 : 2500) + Math.ceil(grams / 500) * 300; // tabela fixa do MVP; ajuste à sua origem
+    }
+    const id = Number(run("INSERT INTO orders(user_id,status,total,shipping,address,idem,created) VALUES(?,'aguardando',?,?,?,?,?)", u.id, sub - disc + ship, ship, physical ? `${cep} ${address.slice(0, 200)}` : '', idem, Date.now()).lastInsertRowid);
+    for (const l of lines) run('INSERT INTO items VALUES(?,?,?,?)', id, ...l);
+    return { id, total: sub - disc + ship };
+  });
+}
+
+const ext = require('./extras.js')({ db, all, get, run, log, fail, hashPw });
+const hits = new Map();
+setInterval(() => hits.clear(), 60e3).unref();
+
+const app = async (req, res) => {
+  const url = new URL(req.url, 'http://x'), route = `${req.method} ${url.pathname}`;
+  const send = (data, code = 200, head = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff', ...head }); res.end(JSON.stringify(data)); };
+  try {
+    if (route === 'GET /') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY' }); return res.end(fs.readFileSync(path.join(__dirname, 'index.html'))); }
+    const start = Date.now();
+    res.on('finish', () => console.log(JSON.stringify({ at: new Date().toISOString(), route, status: res.statusCode, ms: Date.now() - start })));
+    const key = 'g' + req.socket.remoteAddress; hits.set(key, (hits.get(key) || 0) + 1);
+    if (hits.get(key) > 120 && url.pathname !== '/webhook') fail('Muitas requisições', 429);
+    let raw = '';
+    for await (const chunk of req) { raw += chunk; if (raw.length > 1e4) fail('Requisição grande demais', 413); }
+    if (route === 'POST /webhook') return send(webhook(raw, req.headers['x-signature']));
+    if (req.method === 'POST' && req.headers['content-type'] !== 'application/json') fail('Formato inválido', 415);
+    const body = raw ? JSON.parse(raw) : {};
+    const sid = /sid=([a-f0-9]+)/.exec(req.headers.cookie || '')?.[1];
+    const user = sid && get('SELECT u.id,email,role FROM sessions s JOIN users u ON u.id=user_id WHERE token=? AND expires>?', sid, Date.now());
+    const auth = () => user || fail('Entre na sua conta', 401);
+    const admin = () => ['admin', 'operador'].includes(auth().role) || fail('Acesso negado', 403);
+    const cookie = (v, age) => ({ 'Set-Cookie': `sid=${v}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${PROD || process.env.TLS_KEY ? '; Secure' : ''}` });
+
+    if (route === 'GET /api/books') return send(all('SELECT * FROM books WHERE active=1'));
+    if (route === 'GET /api/me') return send(user || null);
+    if (route === 'POST /api/register' || route === 'POST /api/login') {
+      const ip = req.socket.remoteAddress; hits.set(ip, (hits.get(ip) || 0) + 1);
+      if (hits.get(ip) > 10) fail('Muitas tentativas. Aguarde um minuto.', 429);
+      const email = String(body.email || '').trim().toLowerCase(), pw = String(body.password || '');
+      if (route.endsWith('register')) {
+        if (!/^\S+@\S+\.\S+$/.test(email) || pw.length < 8) fail('Use um e-mail válido e senha com 8+ caracteres');
+        if (get('SELECT 1 FROM users WHERE email=?', email)) fail('Não foi possível criar a conta');
+        run('INSERT INTO users(email,hash) VALUES(?,?)', email, hashPw(pw));
+      }
+      const u = get('SELECT * FROM users WHERE email=?', email);
+      if (!u?.hash || u.role === 'bloqueado' || !same(hashPw(pw, u.hash.split(':')[0]), u.hash)) fail('E-mail ou senha incorretos', 401);
+      const t = c.randomBytes(32).toString('hex');
+      run('INSERT INTO sessions VALUES(?,?,?)', t, u.id, Date.now() + 864e5);
+      return send({ email, role: u.role }, 200, cookie(t, 86400));
+    }
+    if (route === 'POST /api/logout') { if (sid) run('DELETE FROM sessions WHERE token=?', sid); return send({}, 200, cookie('', 0)); }
+    if (route === 'POST /api/checkout') return send(checkout(auth(), body));
+    if (route === 'GET /api/orders') {
+      auth();
+      return send(all('SELECT * FROM orders WHERE user_id=? ORDER BY id DESC', user.id).map(o => ({ ...o, items: all('SELECT b.id,title,qty,digital FROM items JOIN books b ON b.id=book_id WHERE order_id=?', o.id) })));
+    }
+    if (route === 'POST /api/cancel') {
+      auth(); tx(() => { get("SELECT 1 FROM orders WHERE id=? AND user_id=? AND status='aguardando'", body.order, user.id) || fail('Este pedido não pode ser cancelado', 409); move(body.order, 'cancelado', user.email); });
+      return send({});
+    }
+    if (route === 'POST /api/simulate' && !PROD) {
+      auth(); get('SELECT 1 FROM orders WHERE id=? AND user_id=?', body.order, user.id) || fail('Pedido não encontrado', 404);
+      const msg = JSON.stringify({ order: body.order, status: 'pago' });
+      return send(webhook(msg, hmac(msg)));
+    }
+    if (route === 'GET /api/download') {
+      auth();
+      const book = Number(url.searchParams.get('book'));
+      get("SELECT 1 FROM orders o JOIN items i ON i.order_id=o.id JOIN books b ON b.id=i.book_id WHERE o.user_id=? AND b.id=? AND digital=1 AND status IN ('pago','separacao','enviado','entregue')", user.id, book) || fail('Download liberado só após o pagamento', 403);
+      if ((get('SELECT n FROM downloads WHERE user_id=? AND book_id=?', user.id, book)?.n || 0) >= 5) fail('Limite de 5 downloads atingido. Fale com o suporte.', 429);
+      run('INSERT INTO downloads VALUES(?,?,1) ON CONFLICT DO UPDATE SET n=n+1', user.id, book);
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="livro-${book}.txt"`, 'Cache-Control': 'no-store' });
+      return res.end('Arquivo de demonstração. Substitua pelo e-book licenciado em armazenamento privado.');
+    }
+    if (route === 'GET /api/admin') { admin(); return send({ revenue: get("SELECT COALESCE(SUM(total),0) v FROM orders WHERE status IN ('pago','separacao','enviado','entregue')").v, books: all('SELECT * FROM books'), orders: all('SELECT * FROM orders ORDER BY id DESC LIMIT 50').map(o => ({ ...o, items: all('SELECT title,qty FROM items JOIN books b ON b.id=book_id WHERE order_id=?', o.id) })), low: all('SELECT title,stock FROM books WHERE digital=0 AND stock<3'), audit: all('SELECT * FROM audit ORDER BY id DESC LIMIT 20') }); }
+    if (route === 'POST /api/admin/status') {
+      admin(); if (body.status === 'reembolsado' && user.role !== 'admin') fail('Somente administrador estorna', 403); // gateway real: chamar o estorno aqui
+      if (body.status === 'pago') fail('Pagamento só é confirmado pelo gateway'); const tracking = String(body.tracking || '').trim().slice(0, 40);
+      if (body.status === 'enviado' && !tracking) fail('Informe o código de rastreio');
+      tx(() => { move(body.order, body.status, user.email); if (tracking) run('UPDATE orders SET tracking=? WHERE id=?', tracking, body.order); }); return send({});
+    }
+    if (route === 'POST /api/admin/book') {
+      admin();
+      const { id, price, stock } = body;
+      const cols = ['title', 'author', 'genre', 'description', 'isbn', 'publisher', 'edition', 'format'];
+      const vals = cols.map(k => String(body[k] || '').trim().slice(0, 500));
+      const title = vals[0];
+      if (!title || !vals[1] || !vals[2] || !Number.isInteger(price) || price <= 0 || !Number.isInteger(stock) || stock < 0) fail('Dados do livro inválidos');
+      const all8 = [...vals, price, stock, body.active ? 1 : 0];
+      if (id) run(`UPDATE books SET ${cols.map(k => k + '=?')},price=?,stock=?,active=? WHERE id=?`, ...all8, id).changes || fail('Livro não encontrado', 404);
+      else run(`INSERT INTO books(${cols},price,stock,active,digital) VALUES(${'?,'.repeat(11)}?)`, ...all8, body.digital ? 1 : 0);
+      log(user.email, `livro salvo: ${title}`); return send({});
+    }
+    if (route === 'GET /health') return send({ ok: !!get('SELECT 1') });
+    const session = id => { const t = c.randomBytes(32).toString('hex'); run('INSERT INTO sessions VALUES(?,?,?)', t, id, Date.now() + 864e5); return cookie(t, 86400); };
+    if (ext(route, { body, user, send, session })) return;
+    fail('Não encontrado', 404);
+  } catch (e) {
+    if (!e.code || typeof e.code !== 'number') console.error(e);
+    send({ error: typeof e.code === 'number' ? e.message : 'Erro interno' }, typeof e.code === 'number' ? e.code : 500);
+  }
+};
+const { TLS_KEY, TLS_CERT } = process.env;
+(TLS_KEY ? require('node:https').createServer({ key: fs.readFileSync(TLS_KEY), cert: fs.readFileSync(TLS_CERT) }, app) : http.createServer(app)).listen(process.env.PORT || 3000, () => console.log('http://localhost:' + (process.env.PORT || 3000)));
