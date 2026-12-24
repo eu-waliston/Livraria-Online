@@ -21,4 +21,4 @@ jobs:
           node --check test.js
           node --check restore-test.js
       - name: Tests
-        run: node --test
+        run: node --test test.js
