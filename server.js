@@ -14,9 +14,32 @@ CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,user_id INTEGER,status 
 CREATE TABLE IF NOT EXISTS items(order_id INTEGER REFERENCES orders(id),book_id INTEGER REFERENCES books(id),qty INTEGER,price INTEGER);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at INTEGER,actor TEXT,action TEXT);`);
 
-for (const col of ['books.isbn TEXT', 'books.publisher TEXT', 'books.edition TEXT', 'books.format TEXT', 'orders.tracking TEXT']) {
-  const [t, ...d] = col.split('.'); try { db.exec(`ALTER TABLE ${t} ADD COLUMN ${d}`); } catch { }
+db.exec('CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)');
+function ensureColumn(table, definition) {
+  const name = definition.trim().split(/\\s+/)[0];
+  const columns = db.prepare('PRAGMA table_info(' + table + ')').all();
+  if (!columns.some(column => column.name === name)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + definition);
 }
+function migrate(version, apply) {
+  if (db.prepare('SELECT 1 FROM schema_migrations WHERE version=?').get(version)) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    apply();
+    db.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(?,?)').run(version, Date.now());
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+migrate(1, () => {
+  ensureColumn('books', 'isbn TEXT');
+  ensureColumn('books', 'publisher TEXT');
+  ensureColumn('books', 'edition TEXT');
+  ensureColumn('books', 'format TEXT');
+  ensureColumn('orders', 'tracking TEXT');
+});
+db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires); CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders(user_id,created DESC);');
 setInterval(() => { const d = path.join(__dirname, 'backups'); fs.mkdirSync(d, { recursive: true }); db.exec(`VACUUM INTO '${path.join(d, Date.now() + '.db').replace(/'/g, "''")}'`); }, 864e5).unref();
 const all = (s, ...a) => db.prepare(s).all(...a);
 const get = (s, ...a) => db.prepare(s).get(...a);
