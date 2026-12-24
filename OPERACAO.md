@@ -12,7 +12,7 @@ Em desenvolvimento, o Vite usa proxy para `/api`, `/webhook` e `/health`. Em pro
 
 ```bash
 cp .env.example .env
-# Para desenvolvimento com Vite, BASE_URL deve ser http://localhost:5173
+# O `.env.example` já define BASE_URL=http://localhost:5173 para o Vite
 npm install
 npm run dev:api
 ```
@@ -29,7 +29,7 @@ Frontend: `http://localhost:5173`; API: `http://localhost:3001`.
 
 ```bash
 cp .env.example .env
-# Edite SECRET, ADMIN_EMAIL, ADMIN_PASSWORD e BASE_URL
+# Edite SECRET, PUBLIC_URL, ADMIN_EMAIL e ADMIN_PASSWORD
 # Para o Compose local, BASE_URL=http://localhost:3000
 docker compose up -d --build
 docker compose ps
