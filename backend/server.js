@@ -164,7 +164,7 @@ const app = async (req, res) => {
     const origin = req.headers.origin;
     const cors = origin && allowedOrigins.includes(origin) ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', Vary: 'Origin' } : {};
     res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cache-Control': 'no-store', ...cors, ...head });
-    res.end(data === null ? '' : JSON.stringify(data));
+    res.end(JSON.stringify(data));
   };
   try {
     if (req.method === 'OPTIONS') {
