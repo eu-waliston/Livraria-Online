@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+node_modules/
+data/
+*.db
+*.db-shm
+*.db-wal
+backups/
+emails.log
+coverage/
+.DS_Store
