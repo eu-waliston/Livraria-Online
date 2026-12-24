@@ -28,8 +28,8 @@ Frontend: `http://localhost:5173`; API: `http://localhost:3001`.
 ## Docker Compose
 
 ```bash
-cp .env.example .env
-# Edite SECRET, PUBLIC_URL, ADMIN_EMAIL e ADMIN_PASSWORD
+[ -f .env ] || cp .env.example .env
+# Preserve SECRET e credenciais existentes; ajuste PUBLIC_URL para a origem pública
 # Para o Compose local, BASE_URL=http://localhost:3000
 docker compose up -d --build
 docker compose ps
