@@ -14,7 +14,8 @@ Plataforma de comércio eletrônico para catálogo, venda e operação de uma li
 - Painel administrativo, papéis de acesso, gestão de catálogo e auditoria.
 - Fluxo básico de pagamento por webhook HMAC e simulação exclusiva para desenvolvimento.
 - Solicitação de devolução e controle de downloads demonstrativos.
-- SQLite em modo WAL e rotina de backup local.
+- SQLite em modo WAL, migrações versionadas e rotina de backup local com retenção configurável.
+- Proteção de sessão por hash, rate limiting por janela, validação de origem e headers HTTP de segurança.
 
 ## Requisitos
 
@@ -26,6 +27,7 @@ Plataforma de comércio eletrônico para catálogo, venda e operação de uma li
 
 ```bash
 cp .env.example .env
+mkdir -p data
 # Edite ADMIN_EMAIL, ADMIN_PASSWORD e SECRET antes de iniciar.
 node --env-file=.env server.js
 ```
