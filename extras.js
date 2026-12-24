@@ -16,7 +16,7 @@ module.exports = ({ db, all, get, run, log, fail, hashPw }) => {
   END;`);
   const mail = (dest, body) => run('INSERT INTO outbox(dest,body) VALUES(?,?)', dest, body);
   // e-mail simulado: troque por SMTP ou API de envio
-  setInterval(() => { for (const m of all('SELECT * FROM outbox')) { fs.appendFileSync(path.join(__dirname, 'emails.log'), JSON.stringify({ id: m.id, dest: m.dest, queued: true }) + '\n'); run('DELETE FROM outbox WHERE id=?', m.id); } }, 2000).unref();
+  setInterval(() => { for (const m of all('SELECT * FROM outbox')) { fs.appendFileSync((process.env.EMAIL_LOG || path.join(path.dirname(process.env.DB || path.join(__dirname, 'loja.db')), 'emails.log')), JSON.stringify({ id: m.id, dest: m.dest, queued: true }) + '\n'); run('DELETE FROM outbox WHERE id=?', m.id); } }, 2000).unref();
   const text = (v, max = 500) => String(v || '').trim().slice(0, max);
   const KINDS = ['author', 'publisher', 'genre'];
 
