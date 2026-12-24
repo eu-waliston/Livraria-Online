@@ -191,7 +191,7 @@ const app = async (req, res) => {
     const user = sid && get('SELECT u.id,email,role FROM sessions s JOIN users u ON u.id=user_id WHERE token=? AND expires>?', tokenHash(sid), Date.now());
     const auth = () => user || fail('Entre na sua conta', 401);
     const admin = () => ['admin', 'operador'].includes(auth().role) || fail('Acesso negado', 403);
-    const crossSite = PROD && allowedOrigins.some(origin => { try { return new URL(origin).origin !== 'http' + (PROD ? 's' : '') + '://' + req.headers.host; } catch { return false; } });
+    const crossSite = PROD && !!req.headers.origin && req.headers.origin !== 'https://' + req.headers.host;
     const cookie = (v, age) => ({ 'Set-Cookie': `sid=${v}; HttpOnly; SameSite=${crossSite ? 'None' : 'Lax'}; Path=/; Max-Age=${age}${PROD || process.env.TLS_KEY || crossSite ? '; Secure' : ''}` });
 
     if (route === 'GET /api/books') return send(all('SELECT * FROM books WHERE active=1'));
