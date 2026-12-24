@@ -27,6 +27,7 @@ const tx = fn => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('CO
 const hmac = s => c.createHmac('sha256', SECRET).update(s).digest('hex');
 const same = (a, b) => a.length === b.length && c.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const hashPw = (p, salt = c.randomBytes(16).toString('hex')) => salt + ':' + c.scryptSync(p, salt, 64).toString('hex');
+const tokenHash = token => c.createHash('sha256').update(token).digest('hex');
 
 if (!get('SELECT 1 FROM books')) {
   const add = (...v) => run('INSERT INTO books(title,author,genre,description,price,stock,digital) VALUES(?,?,?,?,?,?,?)', ...v);
@@ -132,7 +133,7 @@ const app = async (req, res) => {
     let body = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { fail('JSON inválido', 400); }
     const sid = /sid=([a-f0-9]+)/.exec(req.headers.cookie || '')?.[1];
-    const user = sid && get('SELECT u.id,email,role FROM sessions s JOIN users u ON u.id=user_id WHERE token=? AND expires>?', sid, Date.now());
+    const user = sid && get('SELECT u.id,email,role FROM sessions s JOIN users u ON u.id=user_id WHERE token=? AND expires>?', tokenHash(sid), Date.now());
     const auth = () => user || fail('Entre na sua conta', 401);
     const admin = () => ['admin', 'operador'].includes(auth().role) || fail('Acesso negado', 403);
     const cookie = (v, age) => ({ 'Set-Cookie': `sid=${v}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${PROD || process.env.TLS_KEY ? '; Secure' : ''}` });
@@ -150,10 +151,10 @@ const app = async (req, res) => {
       const u = get('SELECT * FROM users WHERE email=?', email);
       if (!u?.hash || u.role === 'bloqueado' || !same(hashPw(pw, u.hash.split(':')[0]), u.hash)) fail('E-mail ou senha incorretos', 401);
       const t = c.randomBytes(32).toString('hex');
-      run('INSERT INTO sessions VALUES(?,?,?)', t, u.id, Date.now() + 864e5);
+      run('INSERT INTO sessions VALUES(?,?,?)', tokenHash(t), u.id, Date.now() + 864e5);
       return send({ email, role: u.role }, 200, cookie(t, 86400));
     }
-    if (route === 'POST /api/logout') { if (sid) run('DELETE FROM sessions WHERE token=?', sid); return send({}, 200, cookie('', 0)); }
+    if (route === 'POST /api/logout') { if (sid) run('DELETE FROM sessions WHERE token=?', tokenHash(sid)); return send({}, 200, cookie('', 0)); }
     if (route === 'POST /api/checkout') return send(checkout(auth(), body));
     if (route === 'GET /api/orders') {
       auth();
@@ -197,7 +198,7 @@ const app = async (req, res) => {
       log(user.email, `livro salvo: ${title}`); return send({});
     }
     if (route === 'GET /health') return send({ ok: !!get('SELECT 1') });
-    const session = id => { const t = c.randomBytes(32).toString('hex'); run('INSERT INTO sessions VALUES(?,?,?)', t, id, Date.now() + 864e5); return cookie(t, 86400); };
+    const session = id => { const t = c.randomBytes(32).toString('hex'); run('INSERT INTO sessions VALUES(?,?,?)', tokenHash(t), id, Date.now() + 864e5); return cookie(t, 86400); };
     if (ext(route, { body, user, send, session })) return;
     fail('Não encontrado', 404);
   } catch (e) {
