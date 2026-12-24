@@ -234,7 +234,8 @@ const app = async (req, res) => {
       get("SELECT 1 FROM orders o JOIN items i ON i.order_id=o.id JOIN books b ON b.id=i.book_id WHERE o.user_id=? AND b.id=? AND digital=1 AND status IN ('pago','separacao','enviado','entregue')", user.id, book) || fail('Download liberado só após o pagamento', 403);
       if ((get('SELECT n FROM downloads WHERE user_id=? AND book_id=?', user.id, book)?.n || 0) >= 5) fail('Limite de 5 downloads atingido. Fale com o suporte.', 429);
       run('INSERT INTO downloads VALUES(?,?,1) ON CONFLICT DO UPDATE SET n=n+1', user.id, book);
-      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="livro-${book}.txt"`, 'Cache-Control': 'no-store' });
+      const origin = req.headers.origin; const cors = origin && allowedOrigins.includes(origin) ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', Vary: 'Origin' } : {};
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="livro-${book}.txt"`, 'Cache-Control': 'no-store', ...cors });
       return res.end('Arquivo de demonstração. Substitua pelo e-book licenciado em armazenamento privado.');
     }
     if (route === 'GET /api/admin') { admin(); return send({ revenue: get("SELECT COALESCE(SUM(total),0) v FROM orders WHERE status IN ('pago','separacao','enviado','entregue')").v, books: all('SELECT * FROM books'), orders: all('SELECT * FROM orders ORDER BY id DESC LIMIT 50').map(o => ({ ...o, items: all('SELECT title,qty FROM items JOIN books b ON b.id=book_id WHERE order_id=?', o.id) })), low: all('SELECT title,stock FROM books WHERE digital=0 AND stock<3'), audit: all('SELECT * FROM audit ORDER BY id DESC LIMIT 20') }); }
