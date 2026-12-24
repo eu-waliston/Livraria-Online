@@ -1,58 +1,91 @@
 # Operação
 
-## Ambientes
+## Arquitetura e ambientes
 
-- Desenvolvimento: `cp .env.example .env`, configure um segredo local e execute `node --env-file=.env server.js`.
-- Staging: utilize banco e credenciais exclusivos, `NODE_ENV=production`, HTTPS e dados sintéticos. Nunca copie dados pessoais reais sem base legal e controles adequados.
-- Produção: execute atrás de proxy reverso HTTPS ou configure `TLS_KEY` e `TLS_CERT`. Configure `BASE_URL` com a origem pública exata.
+A aplicação possui dois serviços independentes:
+- **web:** build estático React/Vite servido pelo Nginx;
+- **api:** Node.js 24+ com SQLite e endpoints HTTP.
 
-## Docker
+Em desenvolvimento, o Vite usa proxy para `/api`, `/webhook` e `/health`. Em produção com Compose, o Nginx atende o frontend e encaminha as rotas da API para o serviço interno `api`.
+
+## Desenvolvimento local
 
 ```bash
 cp .env.example .env
-# Edite SECRET, ADMIN_EMAIL e ADMIN_PASSWORD
-docker compose up -d --build
-docker compose logs -f livraria
+# Para desenvolvimento com Vite, BASE_URL deve ser http://localhost:5173
+npm install
+npm run dev:api
 ```
 
-O Compose publica a porta somente em loopback. Exponha a aplicação por um proxy HTTPS com limites de requisição. Os volumes persistem banco e backups. A imagem usa usuário sem privilégios, filesystem somente leitura e remove capabilities do container.
+Em outro terminal:
+
+```bash
+npm run dev
+```
+
+Frontend: `http://localhost:5173`; API: `http://localhost:3001`.
+
+## Docker Compose
+
+```bash
+cp .env.example .env
+# Edite SECRET, ADMIN_EMAIL, ADMIN_PASSWORD e BASE_URL
+# Para o Compose local, BASE_URL=http://localhost:3000
+docker compose up -d --build
+docker compose ps
+docker compose logs -f api web
+```
+
+A porta web é publicada em loopback na porta 3000. A API permanece apenas na rede interna do Compose. O volume `livraria-data` persiste SQLite e logs simulados; `livraria-backups` persiste backups locais. Ambos os serviços usam filesystem somente leitura e capabilities reduzidas.
+
+## Deploy independente
+
+### Frontend
+Publique `frontend/` num host estático ou construa `frontend/Dockerfile`. Configure `VITE_API_URL` no momento do build apenas se a API estiver em outro domínio. Com Nginx proxy no mesmo domínio, deixe vazio.
+
+### Backend
+Publique `backend/` num runtime Node.js 24+. Configure `PORT`, `DB`, `SECRET`, `BASE_URL`, `BACKUP_DIR` e armazenamento persistente. Se frontend e API tiverem origens distintas:
+- configure `CORS_ORIGIN` com a origem exata do frontend;
+- configure `VITE_API_URL` com a URL pública da API;
+- publique a API em HTTPS;
+- permita credenciais CORS apenas para essa origem.
+
+Cookies cross-site usam `SameSite=None; Secure`. Não use curingas para origens com credenciais. `BASE_URL` é também a origem usada nos links de recuperação de senha.
 
 ## Segredos e acesso
 
-- Gere `SECRET` com gerador criptograficamente seguro (pelo menos 32 bytes aleatórios).
-- Restrinja permissões do arquivo `.env` (`chmod 600 .env`).
+- Gere `SECRET` com pelo menos 32 bytes aleatórios.
+- Restrinja permissões do `.env` (`chmod 600 .env`).
 - Não registre tokens de sessão, redefinição, payloads de pagamento ou dados completos de clientes.
-- Crie o administrador inicial por variáveis de ambiente e remova essas variáveis do ambiente após o bootstrap.
-- Operadores não devem receber permissões administrativas por conveniência.
-- Configure `BASE_URL` para a origem pública e mantenha HTTPS obrigatório em produção.
+- Crie o administrador inicial por variáveis de ambiente e remova as credenciais do ambiente após o bootstrap.
+- Exponha o frontend por HTTPS atrás de proxy reverso. Em produção, configure corretamente `X-Forwarded-Proto`.
+- Restrinja `CORS_ORIGIN` e `BASE_URL` à origem real do frontend.
 
 ## Backup e restauração
 
-A aplicação mantém backups SQLite locais em `BACKUP_DIR`, com intervalo e retenção configuráveis. A cópia local não protege contra perda do host: sincronize backups criptografados para armazenamento externo com acesso restrito e política de retenção.
-
-Verifique a cópia mais recente:
+A API mantém backups SQLite locais em `BACKUP_DIR`, com intervalo e retenção configuráveis. A cópia local não protege contra perda do host: sincronize backups criptografados para armazenamento externo com acesso restrito e política de retenção.
 
 ```bash
 npm run test:restore
 ```
 
-O teste valida integridade SQLite, chaves estrangeiras e tabelas esperadas numa cópia isolada. Faça também exercícios periódicos de recuperação em staging, com conferência de pedidos, itens, usuários, índices e operação de leitura/escrita. Registre RPO/RTO e mantenha cópias fora do servidor.
+O teste valida integridade SQLite, chaves estrangeiras e tabelas esperadas numa cópia isolada. Faça exercícios de recuperação em staging, com conferência de pedidos, itens, usuários, índices e operações de leitura/escrita. Registre RPO/RTO.
 
 ## Monitoramento
 
-- Verifique `/health` externamente.
+- Verifique `/health` pelo domínio web e diretamente no serviço de API dentro da rede privada.
 - Colete logs JSON, latência, códigos HTTP, falhas de integração, fila de e-mail e resultados de backup.
 - Configure alertas para disco, memória, reinícios, falhas de backup, erros 5xx e indisponibilidade.
 - Não inclua segredos, cookies, tokens ou dados pessoais nos logs.
 
 ## Deploy e rollback
 
-1. Execute CI e testes em staging.
+1. Execute CI, build do frontend e testes da API.
 2. Faça backup antes da atualização.
-3. Publique uma versão/tag imutável.
-4. Verifique health check, login, catálogo, checkout de teste e painel.
-5. Em falha, volte à imagem/tag anterior. Restaure o banco apenas se houver corrupção ou migração incompatível, pois isso pode descartar pedidos recentes.
+3. Publique imagens/tag imutáveis de web e API.
+4. Verifique health checks, login, catálogo, checkout de teste e painel administrativo.
+5. Em falha, volte às imagens anteriores. Restaure o banco apenas se necessário, pois isso pode descartar pedidos recentes.
 
 ## Integrações externas antes do go-live
 
-Gateway de pagamento, transportadora, e-mail transacional, armazenamento privado de e-books e reembolso precisam de credenciais, homologação e testes no ambiente real. O webhook HMAC e os dados demonstrativos não substituem integração certificada. A rotina local de e-mail é somente simulação e agora registra metadados, não o conteúdo/token da mensagem. Revise LGPD, termos, privacidade, trocas, tributação e obrigações de comércio eletrônico com profissionais responsáveis.
+Gateway de pagamento, transportadora, e-mail transacional, armazenamento privado de e-books e reembolso precisam de credenciais, homologação e testes no ambiente real. O webhook HMAC e as rotinas demonstrativas não substituem integrações certificadas. Revise LGPD, termos, privacidade, trocas, tributação e obrigações comerciais com profissionais responsáveis.
