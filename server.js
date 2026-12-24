@@ -102,7 +102,15 @@ function checkout(u, { items, cep, address, idem, coupon }) {
 
 const ext = require('./extras.js')({ db, all, get, run, log, fail, hashPw });
 const hits = new Map();
-setInterval(() => hits.clear(), 60e3).unref();
+function rateLimit(key, limit, windowMs = 60e3) {
+  const now = Date.now();
+  let bucket = hits.get(key);
+  if (!bucket || bucket.until <= now) bucket = { count: 0, until: now + windowMs };
+  bucket.count++;
+  hits.set(key, bucket);
+  if (hits.size > 10000) for (const [k, v] of hits) if (v.until <= now) hits.delete(k);
+  if (bucket.count > limit) fail('Muitas requisições. Aguarde antes de tentar novamente.', 429);
+}
 
 const app = async (req, res) => {
   const url = new URL(req.url, 'http://x'), route = `${req.method} ${url.pathname}`;
@@ -111,13 +119,18 @@ const app = async (req, res) => {
     if (route === 'GET /') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY' }); return res.end(fs.readFileSync(path.join(__dirname, 'index.html'))); }
     const start = Date.now();
     res.on('finish', () => console.log(JSON.stringify({ at: new Date().toISOString(), route, status: res.statusCode, ms: Date.now() - start })));
-    const key = 'g' + req.socket.remoteAddress; hits.set(key, (hits.get(key) || 0) + 1);
-    if (hits.get(key) > 120 && url.pathname !== '/webhook') fail('Muitas requisições', 429);
+    const ip = req.socket.remoteAddress || 'unknown';
+    if (url.pathname !== '/webhook') rateLimit('global:' + ip, 240);
+    if ((req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') && req.headers.origin) {
+      const expected = process.env.BASE_URL ? new URL(process.env.BASE_URL).origin : 'http' + (PROD ? 's' : '') + '://' + req.headers.host;
+      if (req.headers.origin !== expected) fail('Origem da requisição não permitida', 403);
+    }
     let raw = '';
-    for await (const chunk of req) { raw += chunk; if (raw.length > 1e4) fail('Requisição grande demais', 413); }
+    for await (const chunk of req) { raw += chunk; if (Buffer.byteLength(raw) > 1e4) fail('Requisição grande demais', 413); }
     if (route === 'POST /webhook') return send(webhook(raw, req.headers['x-signature']));
-    if (req.method === 'POST' && req.headers['content-type'] !== 'application/json') fail('Formato inválido', 415);
-    const body = raw ? JSON.parse(raw) : {};
+    if (req.method === 'POST' && !String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) fail('Formato inválido', 415);
+    let body = {};
+    try { body = raw ? JSON.parse(raw) : {}; } catch { fail('JSON inválido', 400); }
     const sid = /sid=([a-f0-9]+)/.exec(req.headers.cookie || '')?.[1];
     const user = sid && get('SELECT u.id,email,role FROM sessions s JOIN users u ON u.id=user_id WHERE token=? AND expires>?', sid, Date.now());
     const auth = () => user || fail('Entre na sua conta', 401);
@@ -127,8 +140,7 @@ const app = async (req, res) => {
     if (route === 'GET /api/books') return send(all('SELECT * FROM books WHERE active=1'));
     if (route === 'GET /api/me') return send(user || null);
     if (route === 'POST /api/register' || route === 'POST /api/login') {
-      const ip = req.socket.remoteAddress; hits.set(ip, (hits.get(ip) || 0) + 1);
-      if (hits.get(ip) > 10) fail('Muitas tentativas. Aguarde um minuto.', 429);
+      rateLimit('auth:' + ip, 10);
       const email = String(body.email || '').trim().toLowerCase(), pw = String(body.password || '');
       if (route.endsWith('register')) {
         if (!/^\S+@\S+\.\S+$/.test(email) || pw.length < 8) fail('Use um e-mail válido e senha com 8+ caracteres');
