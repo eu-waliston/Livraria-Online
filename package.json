@@ -1,14 +1,21 @@
 {
   "name": "livraria-online",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Plataforma de comércio eletrônico para livraria independente",
+  "description": "Monorepo da Livraria Online: API Node.js e frontend React",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "start": "node server.js",
-    "test": "node --test test.js",
-    "test:restore": "node restore-test.js"
+    "dev": "npm run dev --workspace frontend",
+    "dev:api": "npm run dev --workspace backend",
+    "build": "npm run build --workspace frontend",
+    "start": "npm start --workspace backend",
+    "test": "npm test --workspace backend",
+    "test:restore": "npm run test:restore --workspace backend"
   }
 }

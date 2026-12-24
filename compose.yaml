@@ -1,15 +1,23 @@
 services:
-  livraria:
-    build: .
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     restart: unless-stopped
     env_file: .env
     environment:
       NODE_ENV: production
-    ports:
-      - "127.0.0.1:3000:3000"
+      PORT: 3001
+      TRUST_PROXY: "true"
+      BASE_URL: ${PUBLIC_URL:-http://localhost:3000}
+      DB: /app/data/livraria.db
+      BACKUP_DIR: /app/backups
+      EMAIL_LOG: /app/data/emails.log
     volumes:
       - livraria-data:/app/data
       - livraria-backups:/app/backups
+    expose:
+      - "3001"
     read_only: true
     tmpfs:
       - /tmp
@@ -18,7 +26,33 @@ services:
     cap_drop:
       - ALL
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:80"
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
       interval: 30s
       timeout: 5s
       retries: 3

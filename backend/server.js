@@ -1,11 +1,14 @@
-// Node 24+. Sem dependências. Uso: node server.js
+// Node 24+. API independente da aplicação web.
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), c = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 
 const PROD = process.env.NODE_ENV === 'production';
 const SECRET = process.env.SECRET || (PROD ? null : 'dev-secret');
 if (!SECRET) throw new Error('Defina SECRET em produção');
-const db = new DatabaseSync(process.env.DB || path.join(__dirname, 'loja.db'));
+const projectRoot = path.resolve(__dirname, '..');
+const dbPath = path.resolve(projectRoot, process.env.DB || 'data/livraria.db');
+fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+const db = new DatabaseSync(dbPath);
 db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,hash TEXT,role TEXT DEFAULT 'cliente');
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,expires INTEGER);
@@ -42,7 +45,7 @@ migrate(1, () => {
 migrate(3, () => { db.exec('DELETE FROM sessions'); });
 db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires); CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders(user_id,created DESC);');
 function createBackup() {
-  const dir = path.resolve(process.env.BACKUP_DIR || path.join(__dirname, 'backups'));
+  const dir = path.resolve(projectRoot, process.env.BACKUP_DIR || 'backups');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const target = path.join(dir, 'livraria-' + stamp + '.db');
@@ -154,28 +157,31 @@ function rateLimit(key, limit, windowMs = 60e3) {
 
 setInterval(() => { const now = Date.now(); for (const [key, bucket] of hits) if (bucket.until <= now) hits.delete(key); }, 60e3).unref();
 
+const allowedOrigins = String(process.env.CORS_ORIGIN || process.env.BASE_URL || '').split(',').map(value => value.trim()).filter(Boolean);
 const app = async (req, res) => {
   const url = new URL(req.url, 'http://x'), route = `${req.method} ${url.pathname}`;
-  const send = (data, code = 200, head = {}) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cache-Control': 'no-store', ...head }); res.end(JSON.stringify(data)); };
+  const send = (data, code = 200, head = {}) => {
+    const origin = req.headers.origin;
+    const cors = origin && allowedOrigins.includes(origin) ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', Vary: 'Origin' } : {};
+    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cache-Control': 'no-store', ...cors, ...head });
+    res.end(JSON.stringify(data));
+  };
   try {
-    if (route === 'GET /') {
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'X-Frame-Options': 'DENY',
-        'X-Content-Type-Options': 'nosniff',
-        'Referrer-Policy': 'strict-origin-when-cross-origin',
-        'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-        'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
-      });
-      return res.end(fs.readFileSync(path.join(__dirname, 'index.html')));
+    if (req.method === 'OPTIONS') {
+      const origin = req.headers.origin;
+      if (origin && !allowedOrigins.includes(origin)) return send({ error: 'Origem não permitida' }, 403);
+      const cors = origin ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type,X-Signature', 'Access-Control-Max-Age': '600', Vary: 'Origin' } : {};
+      res.writeHead(204, cors); return res.end();
     }
+    if (route === 'GET /') return send({ name: 'Livraria Online API', status: 'ok', docs: '/health' });
     const start = Date.now();
     res.on('finish', () => console.log(JSON.stringify({ at: new Date().toISOString(), route, status: res.statusCode, ms: Date.now() - start })));
-    const ip = req.socket.remoteAddress || 'unknown';
+    const forwardedIp = process.env.TRUST_PROXY === 'true' ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+    const ip = forwardedIp || req.socket.remoteAddress || 'unknown';
     if (url.pathname === '/webhook') rateLimit('webhook:' + ip, 120); else rateLimit('global:' + ip, 240);
     if ((req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') && req.headers.origin) {
-      const expected = process.env.BASE_URL ? new URL(process.env.BASE_URL).origin : 'http' + (PROD ? 's' : '') + '://' + req.headers.host;
-      if (req.headers.origin !== expected) fail('Origem da requisição não permitida', 403);
+      const expected = allowedOrigins.length ? allowedOrigins : ['http' + (PROD ? 's' : '') + '://' + req.headers.host];
+      if (!expected.includes(req.headers.origin)) fail('Origem da requisição não permitida', 403);
     }
     let raw = '';
     for await (const chunk of req) { raw += chunk; if (Buffer.byteLength(raw) > 1e4) fail('Requisição grande demais', 413); }
@@ -187,7 +193,11 @@ const app = async (req, res) => {
     const user = sid && get('SELECT u.id,email,role FROM sessions s JOIN users u ON u.id=user_id WHERE token=? AND expires>?', tokenHash(sid), Date.now());
     const auth = () => user || fail('Entre na sua conta', 401);
     const admin = () => ['admin', 'operador'].includes(auth().role) || fail('Acesso negado', 403);
-    const cookie = (v, age) => ({ 'Set-Cookie': `sid=${v}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${PROD || process.env.TLS_KEY ? '; Secure' : ''}` });
+    const requestProto = String(req.headers['x-forwarded-proto'] || (PROD ? 'https' : 'http')).split(',')[0].trim();
+    const requestOrigin = requestProto + '://' + req.headers.host;
+    const crossSite = PROD && !!req.headers.origin && req.headers.origin !== requestOrigin;
+    const secureCookie = process.env.COOKIE_SECURE === 'true' || !!process.env.TLS_KEY || crossSite || (PROD && requestProto === 'https');
+    const cookie = (v, age) => ({ 'Set-Cookie': `sid=${v}; HttpOnly; SameSite=${crossSite ? 'None' : 'Lax'}; Path=/; Max-Age=${age}${secureCookie ? '; Secure' : ''}` });
 
     if (route === 'GET /api/books') return send(all('SELECT * FROM books WHERE active=1'));
     if (route === 'GET /api/me') return send(user || null);
@@ -226,7 +236,8 @@ const app = async (req, res) => {
       get("SELECT 1 FROM orders o JOIN items i ON i.order_id=o.id JOIN books b ON b.id=i.book_id WHERE o.user_id=? AND b.id=? AND digital=1 AND status IN ('pago','separacao','enviado','entregue')", user.id, book) || fail('Download liberado só após o pagamento', 403);
       if ((get('SELECT n FROM downloads WHERE user_id=? AND book_id=?', user.id, book)?.n || 0) >= 5) fail('Limite de 5 downloads atingido. Fale com o suporte.', 429);
       run('INSERT INTO downloads VALUES(?,?,1) ON CONFLICT DO UPDATE SET n=n+1', user.id, book);
-      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="livro-${book}.txt"`, 'Cache-Control': 'no-store' });
+      const origin = req.headers.origin; const cors = origin && allowedOrigins.includes(origin) ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', Vary: 'Origin' } : {};
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="livro-${book}.txt"`, 'Cache-Control': 'no-store', ...cors });
       return res.end('Arquivo de demonstração. Substitua pelo e-book licenciado em armazenamento privado.');
     }
     if (route === 'GET /api/admin') { admin(); return send({ revenue: get("SELECT COALESCE(SUM(total),0) v FROM orders WHERE status IN ('pago','separacao','enviado','entregue')").v, books: all('SELECT * FROM books'), orders: all('SELECT * FROM orders ORDER BY id DESC LIMIT 50').map(o => ({ ...o, items: all('SELECT title,qty FROM items JOIN books b ON b.id=book_id WHERE order_id=?', o.id) })), low: all('SELECT title,stock FROM books WHERE digital=0 AND stock<3'), audit: all('SELECT * FROM audit ORDER BY id DESC LIMIT 20') }); }
@@ -260,4 +271,4 @@ const app = async (req, res) => {
 run('DELETE FROM sessions WHERE expires<=?', Date.now());
 setInterval(() => run('DELETE FROM sessions WHERE expires<=?', Date.now()), 60e3).unref();
 const { TLS_KEY, TLS_CERT } = process.env;
-(TLS_KEY ? require('node:https').createServer({ key: fs.readFileSync(TLS_KEY), cert: fs.readFileSync(TLS_CERT) }, app) : http.createServer(app)).listen(process.env.PORT || 3000, () => console.log('http://localhost:' + (process.env.PORT || 3000)));
+(TLS_KEY ? require('node:https').createServer({ key: fs.readFileSync(TLS_KEY), cert: fs.readFileSync(TLS_CERT) }, app) : http.createServer(app)).listen(process.env.PORT || 3001, () => console.log('Livraria API listening on :' + (process.env.PORT || 3001)));

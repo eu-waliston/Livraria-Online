@@ -14,11 +14,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Install workspaces
+        run: npm install
       - name: Syntax check
         run: |
-          node --check server.js
-          node --check extras.js
+          node --check backend/server.js
+          node --check backend/extras.js
           node --check test.js
           node --check restore-test.js
-      - name: Tests
-        run: node --test test.js
+      - name: Backend integration tests
+        run: npm test
+      - name: Frontend TypeScript and production build
+        run: npm run build
+      - name: Docker images and Compose validation
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+          docker build -f backend/Dockerfile -t livraria-api:ci .
+          docker build -f frontend/Dockerfile -t livraria-web:ci .
+          docker run --rm livraria-web:ci nginx -t
