@@ -83,6 +83,35 @@
     color: var(--a);
     font-weight: 700
   }
+
+    button { transition: transform .15s ease, background .15s ease, box-shadow .15s ease; }
+    button:hover { background: var(--a); color: #fff; transform: translateY(-1px); }
+    button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+      outline: 3px solid #e2a93b; outline-offset: 2px;
+    }
+    input, select { max-width: 100%; }
+    .hero {
+      margin-top: 28px; padding: clamp(24px, 5vw, 48px); border-radius: 16px;
+      background: linear-gradient(125deg, #143f32, #17614a 65%, #287b5e);
+      color: #fff; box-shadow: 0 16px 40px #102b221f;
+    }
+    .hero h2 { max-width: 650px; margin: 0 0 10px; font-size: clamp(1.8rem, 5vw, 3rem); line-height: 1.08; }
+    .hero p { max-width: 620px; margin: 0; color: #e0eee8; }
+    .hero small { display: inline-block; margin-bottom: 14px; color: #c6e6d7; letter-spacing: .12em; text-transform: uppercase; }
+    article { border: 1px solid var(--l); border-left: 5px solid var(--a); border-radius: 12px; box-shadow: 0 8px 24px #14271d0b; }
+    .grid { gap: 16px; }
+    #msg { padding: 8px 0; }
+    @media (max-width: 560px) {
+      body { padding: 12px; }
+      nav { align-items: stretch; }
+      nav h1 { width: 100%; }
+      nav button { flex: 1 1 auto; }
+      .hero { margin-top: 18px; }
+      .row > input, .row > select { flex: 1 1 100%; min-width: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
 </style>
 <nav>
   <h1>Livraria Online</h1><button onclick="go(home)">Livros</button><button onclick="go(cartView)"
@@ -90,7 +119,12 @@
     hidden>Painel</button>
 </nav>
 <p id="msg" role="status"></p>
-<main id="v"></main>
+<section class="hero" aria-labelledby="hero-title">
+  <small>Curadoria independente</small>
+  <h2 id="hero-title">Toda grande jornada começa por uma página.</h2>
+  <p>Explore histórias, descubra novos autores e encontre sua próxima leitura. Um catálogo simples, feito para colocar os livros no centro.</p>
+</section>
+<main id="v" tabindex="-1"></main>
 <footer class="row" id="ft"></footer>
 <script>
   const v = document.getElementById('v');

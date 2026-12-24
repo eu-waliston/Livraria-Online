@@ -1,7 +1,28 @@
 const c = require('node:crypto'), fs = require('node:fs'), path = require('node:path');
+const tokenHash = token => c.createHash('sha256').update(token).digest('hex');
 module.exports = ({ db, all, get, run, log, fail, hashPw }) => {
-  for (const col of ['users ADD name TEXT', 'users ADD phone TEXT', 'books ADD weight INTEGER DEFAULT 300', 'books ADD length INTEGER DEFAULT 21', 'books ADD width INTEGER DEFAULT 14', 'books ADD height INTEGER DEFAULT 3', 'orders ADD delivered INTEGER'])
-    try { db.exec('ALTER TABLE ' + col.replace(' ADD ', ' ADD COLUMN ')); } catch {}
+  const ensureColumn = (table, definition) => {
+    const name = definition.trim().split(/\s+/)[0];
+    const columns = db.prepare('PRAGMA table_info(' + table + ')').all();
+    if (!columns.some(column => column.name === name)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + definition);
+  };
+  if (!get('SELECT 1 FROM schema_migrations WHERE version=2')) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      ensureColumn('users', 'name TEXT');
+      ensureColumn('users', 'phone TEXT');
+      ensureColumn('books', 'weight INTEGER DEFAULT 300');
+      ensureColumn('books', 'length INTEGER DEFAULT 21');
+      ensureColumn('books', 'width INTEGER DEFAULT 14');
+      ensureColumn('books', 'height INTEGER DEFAULT 3');
+      ensureColumn('orders', 'delivered INTEGER');
+      run('INSERT INTO schema_migrations(version,applied_at) VALUES(2,?)', Date.now());
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY,dest TEXT,body TEXT);
   CREATE TABLE IF NOT EXISTS resets(token TEXT PRIMARY KEY,user_id INTEGER,expires INTEGER);
   CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY,user_id INTEGER,text TEXT,reply TEXT);
@@ -13,9 +34,20 @@ module.exports = ({ db, all, get, run, log, fail, hashPw }) => {
     INSERT INTO outbox(dest,body) SELECT email,'Pedido '||NEW.id||': '||NEW.status FROM users WHERE id=NEW.user_id;
     UPDATE orders SET delivered=unixepoch()*1000 WHERE id=NEW.id AND NEW.status='entregue';
   END;`);
+  if (!get('SELECT 1 FROM schema_migrations WHERE version=4')) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      run('DELETE FROM resets');
+      run('INSERT INTO schema_migrations(version,applied_at) VALUES(4,?)', Date.now());
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   const mail = (dest, body) => run('INSERT INTO outbox(dest,body) VALUES(?,?)', dest, body);
   // e-mail simulado: troque por SMTP ou API de envio
-  setInterval(() => { for (const m of all('SELECT * FROM outbox')) { fs.appendFileSync(path.join(__dirname, 'emails.log'), JSON.stringify(m) + '\n'); run('DELETE FROM outbox WHERE id=?', m.id); } }, 2000).unref();
+  setInterval(() => { for (const m of all('SELECT * FROM outbox')) { fs.appendFileSync((process.env.EMAIL_LOG || path.join(path.dirname(process.env.DB || path.join(__dirname, 'loja.db')), 'emails.log')), JSON.stringify({ id: m.id, dest: m.dest, queued: true }) + '\n'); run('DELETE FROM outbox WHERE id=?', m.id); } }, 2000).unref();
   const text = (v, max = 500) => String(v || '').trim().slice(0, max);
   const KINDS = ['author', 'publisher', 'genre'];
 
@@ -30,13 +62,13 @@ module.exports = ({ db, all, get, run, log, fail, hashPw }) => {
         const u = get("SELECT id FROM users WHERE email=? AND role!='bloqueado'", email);
         if (u) {
           const t = c.randomBytes(32).toString('hex');
-          run('INSERT INTO resets VALUES(?,?,?)', t, u.id, Date.now() + 18e5);
+          run('INSERT INTO resets VALUES(?,?,?)', tokenHash(t), u.id, Date.now() + 18e5);
           mail(email, `Redefina a senha: ${process.env.BASE_URL || 'http://localhost:3000'}/#reset=${t}`);
         }
         return ok();
       }
       case 'POST /api/reset': {
-        const r = get('SELECT * FROM resets WHERE token=? AND expires>?', text(body.token, 64), Date.now()) || fail('Link inválido ou expirado');
+        const r = get('SELECT * FROM resets WHERE token=? AND expires>?', tokenHash(text(body.token, 64)), Date.now()) || fail('Link inválido ou expirado');
         if (String(body.password).length < 8) fail('A senha precisa de 8+ caracteres');
         run('UPDATE users SET hash=? WHERE id=?', hashPw(String(body.password)), r.user_id);
         run('DELETE FROM resets WHERE user_id=?', r.user_id); run('DELETE FROM sessions WHERE user_id=?', r.user_id);
@@ -54,7 +86,9 @@ module.exports = ({ db, all, get, run, log, fail, hashPw }) => {
       case 'POST /api/return': {
         auth();
         get("SELECT 1 FROM orders WHERE id=? AND user_id=? AND status='entregue' AND delivered>?", body.order, user.id, Date.now() - 7 * 864e5) || fail('Fora do prazo de 7 dias após a entrega');
-        run('INSERT OR IGNORE INTO returns(order_id,reason) VALUES(?,?)', body.order, text(body.reason)); return ok();
+        if (!text(body.reason)) fail('Informe o motivo da devolução');
+        if (!run('INSERT OR IGNORE INTO returns(order_id,reason) VALUES(?,?)', body.order, text(body.reason)).changes) fail('Já existe uma solicitação para este pedido', 409);
+        return ok();
       }
       case 'GET /api/staff': staff(); return ok({ tags: all('SELECT * FROM tags'), tickets: all('SELECT t.*,email FROM tickets t JOIN users u ON u.id=user_id WHERE reply IS NULL'), returns: all("SELECT * FROM returns WHERE status='solicitada'"), clients: user.role === 'admin' ? all('SELECT id,email,name,role FROM users') : [] });
       case 'POST /api/staff/reply': {

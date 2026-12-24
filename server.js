@@ -14,10 +14,49 @@ CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY,user_id INTEGER,status 
 CREATE TABLE IF NOT EXISTS items(order_id INTEGER REFERENCES orders(id),book_id INTEGER REFERENCES books(id),qty INTEGER,price INTEGER);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at INTEGER,actor TEXT,action TEXT);`);
 
-for (const col of ['books.isbn TEXT', 'books.publisher TEXT', 'books.edition TEXT', 'books.format TEXT', 'orders.tracking TEXT']) {
-  const [t, ...d] = col.split('.'); try { db.exec(`ALTER TABLE ${t} ADD COLUMN ${d}`); } catch { }
+db.exec('CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)');
+function ensureColumn(table, definition) {
+  const name = definition.trim().split(/\s+/)[0];
+  const columns = db.prepare('PRAGMA table_info(' + table + ')').all();
+  if (!columns.some(column => column.name === name)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + definition);
 }
-setInterval(() => { const d = path.join(__dirname, 'backups'); fs.mkdirSync(d, { recursive: true }); db.exec(`VACUUM INTO '${path.join(d, Date.now() + '.db').replace(/'/g, "''")}'`); }, 864e5).unref();
+function migrate(version, apply) {
+  if (db.prepare('SELECT 1 FROM schema_migrations WHERE version=?').get(version)) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    apply();
+    db.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(?,?)').run(version, Date.now());
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+migrate(1, () => {
+  ensureColumn('books', 'isbn TEXT');
+  ensureColumn('books', 'publisher TEXT');
+  ensureColumn('books', 'edition TEXT');
+  ensureColumn('books', 'format TEXT');
+  ensureColumn('orders', 'tracking TEXT');
+});
+migrate(3, () => { db.exec('DELETE FROM sessions'); });
+db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires); CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders(user_id,created DESC);');
+function createBackup() {
+  const dir = path.resolve(process.env.BACKUP_DIR || path.join(__dirname, 'backups'));
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const target = path.join(dir, 'livraria-' + stamp + '.db');
+  db.exec("VACUUM INTO '" + target.replace(/'/g, "''") + "'");
+  fs.chmodSync(target, 0o600);
+  const retentionMs = Math.max(1, Number(process.env.BACKUP_RETENTION_DAYS || 14)) * 864e5;
+  for (const name of fs.readdirSync(dir)) {
+    const file = path.join(dir, name);
+    try { if (name.endsWith('.db') && fs.statSync(file).mtimeMs < Date.now() - retentionMs) fs.unlinkSync(file); } catch {}
+  }
+}
+const backupIntervalMs = Math.max(1, Number(process.env.BACKUP_INTERVAL_HOURS || 24)) * 36e5;
+setTimeout(() => { try { createBackup(); } catch (error) { console.error(JSON.stringify({ event: 'backup_failed', message: error.message })); } }, 5000).unref();
+setInterval(() => { try { createBackup(); } catch (error) { console.error(JSON.stringify({ event: 'backup_failed', message: error.message })); } }, backupIntervalMs).unref();
 const all = (s, ...a) => db.prepare(s).all(...a);
 const get = (s, ...a) => db.prepare(s).get(...a);
 const run = (s, ...a) => db.prepare(s).run(...a);
@@ -25,8 +64,9 @@ const log = (actor, action) => run('INSERT INTO audit(at,actor,action) VALUES(?,
 const fail = (msg, code = 400) => { throw Object.assign(new Error(msg), { code }); };
 const tx = fn => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
 const hmac = s => c.createHmac('sha256', SECRET).update(s).digest('hex');
-const same = (a, b) => a.length === b.length && c.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length > 0 && a.length === b.length && c.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const hashPw = (p, salt = c.randomBytes(16).toString('hex')) => salt + ':' + c.scryptSync(p, salt, 64).toString('hex');
+const tokenHash = token => c.createHash('sha256').update(token).digest('hex');
 
 if (!get('SELECT 1 FROM books')) {
   const add = (...v) => run('INSERT INTO books(title,author,genre,description,price,stock,digital) VALUES(?,?,?,?,?,?,?)', ...v);
@@ -102,24 +142,49 @@ function checkout(u, { items, cep, address, idem, coupon }) {
 
 const ext = require('./extras.js')({ db, all, get, run, log, fail, hashPw });
 const hits = new Map();
-setInterval(() => hits.clear(), 60e3).unref();
+function rateLimit(key, limit, windowMs = 60e3) {
+  const now = Date.now();
+  let bucket = hits.get(key);
+  if (!bucket || bucket.until <= now) bucket = { count: 0, until: now + windowMs };
+  bucket.count++;
+  hits.set(key, bucket);
+  if (hits.size > 10000) for (const [k, v] of hits) if (v.until <= now) hits.delete(k);
+  if (bucket.count > limit) fail('Muitas requisições. Aguarde antes de tentar novamente.', 429);
+}
+
+setInterval(() => { const now = Date.now(); for (const [key, bucket] of hits) if (bucket.until <= now) hits.delete(key); }, 60e3).unref();
 
 const app = async (req, res) => {
   const url = new URL(req.url, 'http://x'), route = `${req.method} ${url.pathname}`;
-  const send = (data, code = 200, head = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff', ...head }); res.end(JSON.stringify(data)); };
+  const send = (data, code = 200, head = {}) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cache-Control': 'no-store', ...head }); res.end(JSON.stringify(data)); };
   try {
-    if (route === 'GET /') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY' }); return res.end(fs.readFileSync(path.join(__dirname, 'index.html'))); }
+    if (route === 'GET /') {
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'X-Frame-Options': 'DENY',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+        'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+      });
+      return res.end(fs.readFileSync(path.join(__dirname, 'index.html')));
+    }
     const start = Date.now();
     res.on('finish', () => console.log(JSON.stringify({ at: new Date().toISOString(), route, status: res.statusCode, ms: Date.now() - start })));
-    const key = 'g' + req.socket.remoteAddress; hits.set(key, (hits.get(key) || 0) + 1);
-    if (hits.get(key) > 120 && url.pathname !== '/webhook') fail('Muitas requisições', 429);
+    const ip = req.socket.remoteAddress || 'unknown';
+    if (url.pathname === '/webhook') rateLimit('webhook:' + ip, 120); else rateLimit('global:' + ip, 240);
+    if ((req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') && req.headers.origin) {
+      const expected = process.env.BASE_URL ? new URL(process.env.BASE_URL).origin : 'http' + (PROD ? 's' : '') + '://' + req.headers.host;
+      if (req.headers.origin !== expected) fail('Origem da requisição não permitida', 403);
+    }
     let raw = '';
-    for await (const chunk of req) { raw += chunk; if (raw.length > 1e4) fail('Requisição grande demais', 413); }
+    for await (const chunk of req) { raw += chunk; if (Buffer.byteLength(raw) > 1e4) fail('Requisição grande demais', 413); }
     if (route === 'POST /webhook') return send(webhook(raw, req.headers['x-signature']));
-    if (req.method === 'POST' && req.headers['content-type'] !== 'application/json') fail('Formato inválido', 415);
-    const body = raw ? JSON.parse(raw) : {};
+    if (req.method === 'POST' && !String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) fail('Formato inválido', 415);
+    let body = {};
+    try { body = raw ? JSON.parse(raw) : {}; } catch { fail('JSON inválido', 400); }
     const sid = /sid=([a-f0-9]+)/.exec(req.headers.cookie || '')?.[1];
-    const user = sid && get('SELECT u.id,email,role FROM sessions s JOIN users u ON u.id=user_id WHERE token=? AND expires>?', sid, Date.now());
+    const user = sid && get('SELECT u.id,email,role FROM sessions s JOIN users u ON u.id=user_id WHERE token=? AND expires>?', tokenHash(sid), Date.now());
     const auth = () => user || fail('Entre na sua conta', 401);
     const admin = () => ['admin', 'operador'].includes(auth().role) || fail('Acesso negado', 403);
     const cookie = (v, age) => ({ 'Set-Cookie': `sid=${v}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${PROD || process.env.TLS_KEY ? '; Secure' : ''}` });
@@ -127,8 +192,7 @@ const app = async (req, res) => {
     if (route === 'GET /api/books') return send(all('SELECT * FROM books WHERE active=1'));
     if (route === 'GET /api/me') return send(user || null);
     if (route === 'POST /api/register' || route === 'POST /api/login') {
-      const ip = req.socket.remoteAddress; hits.set(ip, (hits.get(ip) || 0) + 1);
-      if (hits.get(ip) > 10) fail('Muitas tentativas. Aguarde um minuto.', 429);
+      rateLimit('auth:' + ip, 10);
       const email = String(body.email || '').trim().toLowerCase(), pw = String(body.password || '');
       if (route.endsWith('register')) {
         if (!/^\S+@\S+\.\S+$/.test(email) || pw.length < 8) fail('Use um e-mail válido e senha com 8+ caracteres');
@@ -138,10 +202,10 @@ const app = async (req, res) => {
       const u = get('SELECT * FROM users WHERE email=?', email);
       if (!u?.hash || u.role === 'bloqueado' || !same(hashPw(pw, u.hash.split(':')[0]), u.hash)) fail('E-mail ou senha incorretos', 401);
       const t = c.randomBytes(32).toString('hex');
-      run('INSERT INTO sessions VALUES(?,?,?)', t, u.id, Date.now() + 864e5);
+      run('INSERT INTO sessions VALUES(?,?,?)', tokenHash(t), u.id, Date.now() + 864e5);
       return send({ email, role: u.role }, 200, cookie(t, 86400));
     }
-    if (route === 'POST /api/logout') { if (sid) run('DELETE FROM sessions WHERE token=?', sid); return send({}, 200, cookie('', 0)); }
+    if (route === 'POST /api/logout') { if (sid) run('DELETE FROM sessions WHERE token=?', tokenHash(sid)); return send({}, 200, cookie('', 0)); }
     if (route === 'POST /api/checkout') return send(checkout(auth(), body));
     if (route === 'GET /api/orders') {
       auth();
@@ -185,7 +249,7 @@ const app = async (req, res) => {
       log(user.email, `livro salvo: ${title}`); return send({});
     }
     if (route === 'GET /health') return send({ ok: !!get('SELECT 1') });
-    const session = id => { const t = c.randomBytes(32).toString('hex'); run('INSERT INTO sessions VALUES(?,?,?)', t, id, Date.now() + 864e5); return cookie(t, 86400); };
+    const session = id => { const t = c.randomBytes(32).toString('hex'); run('INSERT INTO sessions VALUES(?,?,?)', tokenHash(t), id, Date.now() + 864e5); return cookie(t, 86400); };
     if (ext(route, { body, user, send, session })) return;
     fail('Não encontrado', 404);
   } catch (e) {
@@ -193,5 +257,7 @@ const app = async (req, res) => {
     send({ error: typeof e.code === 'number' ? e.message : 'Erro interno' }, typeof e.code === 'number' ? e.code : 500);
   }
 };
+run('DELETE FROM sessions WHERE expires<=?', Date.now());
+setInterval(() => run('DELETE FROM sessions WHERE expires<=?', Date.now()), 60e3).unref();
 const { TLS_KEY, TLS_CERT } = process.env;
 (TLS_KEY ? require('node:https').createServer({ key: fs.readFileSync(TLS_KEY), cert: fs.readFileSync(TLS_CERT) }, app) : http.createServer(app)).listen(process.env.PORT || 3000, () => console.log('http://localhost:' + (process.env.PORT || 3000)));
