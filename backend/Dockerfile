@@ -1,6 +1,6 @@
 FROM node:24-bookworm-slim
 ENV NODE_ENV=production PORT=3001
-WORKDIR /app
+WORKDIR /app/backend
 COPY --chown=node:node backend/ ./
 RUN mkdir -p /app/data /app/backups && chown -R node:node /app
 USER node
