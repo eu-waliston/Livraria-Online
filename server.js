@@ -40,7 +40,22 @@ migrate(1, () => {
   ensureColumn('orders', 'tracking TEXT');
 });
 db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires); CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders(user_id,created DESC);');
-setInterval(() => { const d = path.join(__dirname, 'backups'); fs.mkdirSync(d, { recursive: true }); db.exec(`VACUUM INTO '${path.join(d, Date.now() + '.db').replace(/'/g, "''")}'`); }, 864e5).unref();
+function createBackup() {
+  const dir = path.resolve(process.env.BACKUP_DIR || path.join(__dirname, 'backups'));
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const target = path.join(dir, 'livraria-' + stamp + '.db');
+  db.exec("VACUUM INTO '" + target.replace(/'/g, "''") + "'");
+  fs.chmodSync(target, 0o600);
+  const retentionMs = Math.max(1, Number(process.env.BACKUP_RETENTION_DAYS || 14)) * 864e5;
+  for (const name of fs.readdirSync(dir)) {
+    const file = path.join(dir, name);
+    try { if (name.endsWith('.db') && fs.statSync(file).mtimeMs < Date.now() - retentionMs) fs.unlinkSync(file); } catch {}
+  }
+}
+const backupIntervalMs = Math.max(1, Number(process.env.BACKUP_INTERVAL_HOURS || 24)) * 36e5;
+setTimeout(() => { try { createBackup(); } catch (error) { console.error(JSON.stringify({ event: 'backup_failed', message: error.message })); } }, 5000).unref();
+setInterval(() => { try { createBackup(); } catch (error) { console.error(JSON.stringify({ event: 'backup_failed', message: error.message })); } }, backupIntervalMs).unref();
 const all = (s, ...a) => db.prepare(s).all(...a);
 const get = (s, ...a) => db.prepare(s).get(...a);
 const run = (s, ...a) => db.prepare(s).run(...a);
