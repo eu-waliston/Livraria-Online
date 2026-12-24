@@ -112,9 +112,11 @@ Quando frontend e API estiverem em origens diferentes, cookies de sessão usam `
 |---|---|
 | `NODE_ENV` | `development` ou `production`. |
 | `PORT` | Porta da API, padrão 3001. |
+| `TRUST_PROXY` | Use `true` somente quando a API estiver atrás de um proxy confiável. |
 | `DB` | Caminho do banco SQLite. |
 | `SECRET` | Segredo forte para assinatura e proteção de tokens. |
 | `BASE_URL` | Origem pública do frontend e links de recuperação. |
+| `PUBLIC_URL` | Origem pública injetada pelo Compose como `BASE_URL`. |
 | `CORS_ORIGIN` | Origem permitida quando frontend e API são separados. |
 | `VITE_API_URL` | URL base da API no build do frontend; vazio usa mesma origem. |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Criação inicial do administrador. |
