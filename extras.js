@@ -2,7 +2,7 @@ const c = require('node:crypto'), fs = require('node:fs'), path = require('node:
 const tokenHash = token => c.createHash('sha256').update(token).digest('hex');
 module.exports = ({ db, all, get, run, log, fail, hashPw }) => {
   const ensureColumn = (table, definition) => {
-    const name = definition.trim().split(/\\s+/)[0];
+    const name = definition.trim().split(/\s+/)[0];
     const columns = db.prepare('PRAGMA table_info(' + table + ')').all();
     if (!columns.some(column => column.name === name)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + definition);
   };
