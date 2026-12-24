@@ -152,6 +152,26 @@ export default function App() {
     } catch(error) { notify((error as Error).message); }
     finally { setBusy(false); }
   };
+  const guestCheckout = async () => {
+    const form = document.querySelector<HTMLFormElement>('#checkout-form');
+    if (!form || !form.reportValidity()) return;
+    const data = new FormData(form);
+    setBusy(true);
+    try {
+      await request('/api/guest', { email: String(data.get('email') || '') });
+      const me = await refresh();
+      if (!me) throw new Error('Não foi possível iniciar a sessão de visitante.');
+      const result = await request<{id:number;total:number}>('/api/checkout', {
+        items:cartItems.map(book => ({id:book.id,qty:cart[book.id]})),
+        cep:String(data.get('cep') || ''), address:String(data.get('address') || ''),
+        idem:crypto.randomUUID(), coupon:String(data.get('coupon') || ''),
+      });
+      setCart({}); setCartOpen(false); notify(`Pedido #${result.id} criado · ${money(result.total)}`);
+      const [profile, history] = await Promise.all([request<any>('/api/account'), request<Order[]>('/api/orders')]);
+      setAccount(profile); setOrders(history); setView('account');
+    } catch(error) { notify((error as Error).message); }
+    finally { setBusy(false); }
+  };
   const logout = async () => { try { await request('/api/logout', {}); setUser(null); setAccount(null); setOrders([]); goShop(); notify('Você saiu da sua conta.'); } catch(error) { notify((error as Error).message); } };
 
   return <div className="app-shell">
