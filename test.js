@@ -11,6 +11,12 @@ test('pagamento repetido e atrasado', async t => {
     cookie = r.headers.get('set-cookie')?.split(';')[0] || cookie; return r.json();
   };
   const hook = (order) => { const body = { order, status: 'pago' }; return post('/webhook', body, { 'x-signature': c.createHmac('sha256', 's').update(JSON.stringify(body)).digest('hex') }); };
+  const invalidJson = await fetch('http://localhost:3999/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' });
+  assert.equal(invalidJson.status, 400, 'JSON malformado deve retornar 400');
+  const badOrigin = await fetch('http://localhost:3999/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://attacker.example' }, body: '{}' });
+  assert.equal(badOrigin.status, 403, 'origem externa deve ser rejeitada');
+  const badWebhook = await fetch('http://localhost:3999/webhook', { method: 'POST', headers: { 'x-signature': 'invalid' }, body: '{}' });
+  assert.equal(badWebhook.status, 401, 'webhook sem assinatura válida deve ser rejeitado');
   await post('/api/register', { email: 't@exemplo.com', password: 'senha-teste' });
   const order = async () => (await post('/api/checkout', { items: [{ id: 1, qty: 1 }], cep: '97000-000', address: 'Rua Teste, 1', idem: c.randomUUID() })).id;
   const a = await order();
