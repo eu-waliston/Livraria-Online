@@ -63,7 +63,7 @@ const log = (actor, action) => run('INSERT INTO audit(at,actor,action) VALUES(?,
 const fail = (msg, code = 400) => { throw Object.assign(new Error(msg), { code }); };
 const tx = fn => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
 const hmac = s => c.createHmac('sha256', SECRET).update(s).digest('hex');
-const same = (a, b) => a.length === b.length && c.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length > 0 && a.length === b.length && c.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const hashPw = (p, salt = c.randomBytes(16).toString('hex')) => salt + ':' + c.scryptSync(p, salt, 64).toString('hex');
 const tokenHash = token => c.createHash('sha256').update(token).digest('hex');
 
@@ -171,7 +171,7 @@ const app = async (req, res) => {
     const start = Date.now();
     res.on('finish', () => console.log(JSON.stringify({ at: new Date().toISOString(), route, status: res.statusCode, ms: Date.now() - start })));
     const ip = req.socket.remoteAddress || 'unknown';
-    if (url.pathname !== '/webhook') rateLimit('global:' + ip, 240);
+    if (url.pathname === '/webhook') rateLimit('webhook:' + ip, 120); else rateLimit('global:' + ip, 240);
     if ((req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') && req.headers.origin) {
       const expected = process.env.BASE_URL ? new URL(process.env.BASE_URL).origin : 'http' + (PROD ? 's' : '') + '://' + req.headers.host;
       if (req.headers.origin !== expected) fail('Origem da requisição não permitida', 403);
