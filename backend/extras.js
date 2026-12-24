@@ -1,5 +1,7 @@
 const c = require('node:crypto'), fs = require('node:fs'), path = require('node:path');
 const tokenHash = token => c.createHash('sha256').update(token).digest('hex');
+const projectRoot = path.resolve(__dirname, '..');
+const databaseFile = process.env.DB ? path.resolve(projectRoot, process.env.DB) : path.join(projectRoot, 'data/livraria.db');
 module.exports = ({ db, all, get, run, log, fail, hashPw }) => {
   const ensureColumn = (table, definition) => {
     const name = definition.trim().split(/\s+/)[0];
@@ -47,7 +49,7 @@ module.exports = ({ db, all, get, run, log, fail, hashPw }) => {
   }
   const mail = (dest, body) => run('INSERT INTO outbox(dest,body) VALUES(?,?)', dest, body);
   // e-mail simulado: troque por SMTP ou API de envio
-  setInterval(() => { for (const m of all('SELECT * FROM outbox')) { fs.appendFileSync((process.env.EMAIL_LOG || path.join(path.dirname(process.env.DB || path.join(__dirname, '../data/livraria.db')), 'emails.log')), JSON.stringify({ id: m.id, dest: m.dest, queued: true }) + '\n'); run('DELETE FROM outbox WHERE id=?', m.id); } }, 2000).unref();
+  setInterval(() => { for (const m of all('SELECT * FROM outbox')) { fs.appendFileSync((process.env.EMAIL_LOG || path.join(path.dirname(databaseFile), 'emails.log')), JSON.stringify({ id: m.id, dest: m.dest, queued: true }) + '\n'); run('DELETE FROM outbox WHERE id=?', m.id); } }, 2000).unref();
   const text = (v, max = 500) => String(v || '').trim().slice(0, max);
   const KINDS = ['author', 'publisher', 'genre'];
 
