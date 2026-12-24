@@ -60,7 +60,7 @@ Nunca versione `.env`, bancos de dados, backups, logs ou credenciais.
 ## Testes e qualidade
 
 ```bash
-node --test
+npm test
 ```
 
 Os testes automatizados cobrem os fluxos implementados no projeto. Eles não substituem testes de carga, testes end-to-end em navegador, revisão independente de segurança ou homologação com os provedores externos.
