@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at INTEGER,actor TEXT,ac
 
 db.exec('CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)');
 function ensureColumn(table, definition) {
-  const name = definition.trim().split(/\\s+/)[0];
+  const name = definition.trim().split(/\s+/)[0];
   const columns = db.prepare('PRAGMA table_info(' + table + ')').all();
   if (!columns.some(column => column.name === name)) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + definition);
 }
