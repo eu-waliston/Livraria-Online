@@ -64,7 +64,7 @@ npm run dev
 Frontend: http://localhost:5173  
 API: http://localhost:3001
 
-O Vite encaminha `/api`, `/webhook` e `/health` para a API local. O `BASE_URL` no ambiente de desenvolvimento deve apontar para a origem do frontend (`http://localhost:5173`).
+O Vite encaminha `/api`, `/webhook` e `/health` para a API local. O `BASE_URL` padrão do `.env.example` já aponta para a origem do frontend (`http://localhost:5173`).
 
 ## Build e testes
 
@@ -83,7 +83,7 @@ npm run test:restore
 
 ```bash
 cp .env.example .env
-# Edite SECRET, BASE_URL, ADMIN_EMAIL e ADMIN_PASSWORD
+# Edite SECRET, PUBLIC_URL, ADMIN_EMAIL e ADMIN_PASSWORD
 docker compose up -d --build
 docker compose ps
 docker compose logs -f api web
